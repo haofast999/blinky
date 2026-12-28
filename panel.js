@@ -1,5 +1,5 @@
 // ================================================================
-// panel.js  —  Blinky Panel  (p5 calibration + HTML running view)
+// panel.js: Blinky Panel  (p5 calibration + HTML running view)
 // ================================================================
 
 // ── Calibration state ──────────────────────────────────────────
@@ -56,7 +56,7 @@ let scrollDragStartX  = 0;
 let scrollDragStartOffset = 0;
 
 // ================================================================
-// p5.js  —  Calibration flow
+// p5.js: Calibration flow
 // ================================================================
 function preload() {
   ml5.setBackend("webgl");
