@@ -13,12 +13,12 @@ let globalState = {
   blinkCount: 0,
   squeezeEAR: 0.10,
   blinkRateSamples: [],
-  interventionStyle: "vignette",   // 提醒：vignette(Fade) / blur
-  rewardStyle: "confetti",         // 奖励：confetti / ring / none
-  rewardSeq: 0, rewardKind: "",    // 每发一次奖励加 1，网页看到变化就播放
-  previewSeq: 0, previewKind: "",  // 在面板里点卡片时的预览
-  streak: 0, awaiting: 0,          // 连续及时回应次数；当前提醒已出现几次
-  // 故事B 新增字段
+  interventionStyle: "vignette",   // Reminder: vignette (Fade) or blur
+  rewardStyle: "confetti",         // Reward: confetti, ring or none
+  rewardSeq: 0, rewardKind: "",    // Goes up by 1 for each reward; pages play it when they see the change
+  previewSeq: 0, previewKind: "",  // Preview when a card is clicked in the panel
+  streak: 0, awaiting: 0,          // In-time responses in a row; times the current reminder has shown
+  // Debt model fields
   debtHigh: false,
   deepBlinkCount: 0,
   normalBlinkCount: 0,
@@ -28,7 +28,7 @@ let globalState = {
 
 let saveTimeout = null;
 
-// 奖励规则：只有回应了提醒的用力眨才有奖励；第一次提醒（15 秒内）就回应算“及时”，连续 3 次出彩蛋
+// Reward rule: only a hard blink that answers a reminder earns a reward. Answering the first pulse (within 15 s) counts as in time; 3 in a row unlock the surprise
 const EGG_STREAK = 3;
 function handOutReward(events) {
   for (const e of events || []) {
@@ -45,7 +45,7 @@ function handOutReward(events) {
 chrome.storage.local.get(['blinkyGlobalState'], (res) => {
   if (res.blinkyGlobalState) {
     globalState = Object.assign(globalState, res.blinkyGlobalState);
-    // 2.7 及以前是四选一：把旧的 confetti / ring 归到奖励
+    // Up to 2.7 there was one list of four effects: move old confetti / ring settings to the reward
     if (globalState.interventionStyle === "confetti" || globalState.interventionStyle === "ring") {
       globalState.rewardStyle = globalState.interventionStyle; globalState.interventionStyle = "vignette";
     }
@@ -78,7 +78,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     globalState.timeWithoutBlinking = msg.timeWithoutBlinking; globalState.modeTime = msg.modeTime;
     globalState.squeezeLeft = msg.squeezeLeft; globalState.blinkCount = msg.blinkCount;
     if (msg.blinkRateSamples !== undefined) { globalState.blinkRateSamples = msg.blinkRateSamples; }
-    // 故事B 新增字段转发
+    // Forward the debt model fields
     if (msg.debtHigh         !== undefined) globalState.debtHigh         = msg.debtHigh;
     if (msg.deepBlinkCount   !== undefined) globalState.deepBlinkCount   = msg.deepBlinkCount;
     if (msg.normalBlinkCount !== undefined) globalState.normalBlinkCount = msg.normalBlinkCount;
@@ -99,7 +99,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.preview) { globalState.previewKind = msg.preview; globalState.previewSeq = (globalState.previewSeq || 0) + 1; }
     broadcastState(false);
   }
-  // 【新增处理：分离样式与模式，模式切换不重置时间和债务】
+  // Style and mode are separate: switching mode does not reset time or debt
   else if (msg.type === "STYLE_MODE_UPDATE") {
     globalState.selectedMode = msg.mode;
     broadcastState(false); 
@@ -121,7 +121,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   else if (msg.type === "REQUEST_GLOBAL_STATE") {
     sendResponse(globalState);
   }
-  // 【新增处理：物理重置当前 Session 会话负债】
+  // Reset the debt of the current session
   else if (msg.type === "RESTART_SESSION") {
     globalState.streak = 0; globalState.awaiting = 0;
     globalState.debt = 0; globalState.timeWithoutBlinking = 0; globalState.modeTime = 0;
@@ -138,6 +138,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     globalState.blinkCount = 0; globalState.blinkRateSamples = [];
     broadcastState(false);
   }
-  // 2.7：只有需要回复的消息才保持通道，否则 Chrome 会在扩展页记一条错误
+  // 2.7: keep the channel open only for messages that need a reply, otherwise Chrome logs an error on the extensions page
   return msg.type === "REQUEST_GLOBAL_STATE";
 });

@@ -11,7 +11,7 @@ When people focus on a screen, they blink less often and less completely. Blinky
 - **New interface**: a glass panel with a live eye that opens, closes and sparkles with your own blinks.
 - **Rebuilt blink detection**: learns your light and hard blinks separately, follows changes in posture, and is designed to ignore head movement and brief glare on glasses.
 - **Reminder and reward are now separate**: one effect tells you to blink, another thanks you after you respond.
-- **Test page**: compares detected blinks with a human count. Open it from the extension's **Options**. It is in Chinese for now.
+- **Test page**: compares detected blinks with a human count. Open it from the extension's **Options**.
 
 ## How it works
 

@@ -11,7 +11,7 @@ const $id = i => document.getElementById(i);
 let seen = 0, phase = 'idle', rows = [], marks = [], cues = [], lost = 0, total = 0, t0 = 0, out = null;
 function onFace(r) {
   const k = r && r[0] && r[0].keypoints;
-  if (k && !seen) { seen = 1; $id('go').disabled = false; $id('go').textContent = '开始'; }
+  if (k && !seen) { seen = 1; $id('go').disabled = false; $id('go').textContent = 'Start'; }
   if (phase === 'idle' || phase === 'count') return;
   total++; if (!k) { lost++; return; }
   const e = BlinkCore.eyes(k); rows.push({ t: performance.now() - t0, l: e.l, r: e.r, pose: e.pose, phase });
@@ -19,23 +19,23 @@ function onFace(r) {
 const wait = ms => new Promise(r => setTimeout(r, ms));
 let ac; const beep = f => { ac = ac || new AudioContext(); const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime; o.frequency.value = f; g.gain.setValueAtTime(.08, t); g.gain.exponentialRampToValueAtTime(.0001, t + .15); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + .15); };
 async function count(sec, text) { $id('cue').textContent = text; for (let i = sec; i > 0; i--) { $id('left').textContent = i; await wait(1000); } $id('left').textContent = ''; }
-async function hard(n, gap) { for (let i = 1; i <= n; i++) { await wait(gap - 1300); $id('run').classList.add('hit'); $id('cue').textContent = '用力眨'; $id('left').textContent = i + '/' + n; beep(740); cues.push({ t: performance.now() - t0, phase }); await wait(1300); $id('run').classList.remove('hit'); $id('cue').textContent = '放松'; } await wait(1500); }
+async function hard(n, gap) { for (let i = 1; i <= n; i++) { await wait(gap - 1300); $id('run').classList.add('hit'); $id('cue').textContent = 'Blink hard'; $id('left').textContent = i + '/' + n; beep(740); cues.push({ t: performance.now() - t0, phase }); await wait(1300); $id('run').classList.remove('hit'); $id('cue').textContent = 'Relax'; } await wait(1500); }
 async function run() {
   const SPEED = +(new URLSearchParams(location.search).get('speed') || 1);
   rows = []; marks = []; cues = []; lost = total = 0; t0 = performance.now();
   $id('intro').hidden = $id('done').hidden = true; $id('run').hidden = false; $id('note').textContent = '';
-  phase = 'count'; await count(3, '看着屏幕');
-  phase = 'open'; await count(3, '保持睁眼'); beep(880);
-  phase = 'callight'; for (let i = 1; i <= 5; i++) { await wait(i === 1 ? 600 : 1500); cues.push({ t: performance.now() - t0, phase, name: 'light_cue' }); beep(700); $id('cue').textContent = '轻轻眨一下'; $id('left').textContent = i + '/5'; await wait(800); $id('cue').textContent = '等一下'; } await wait(1500);
+  phase = 'count'; await count(3, 'Look at the screen');
+  phase = 'open'; await count(3, 'Keep your eyes open'); beep(880);
+  phase = 'callight'; for (let i = 1; i <= 5; i++) { await wait(i === 1 ? 600 : 1500); cues.push({ t: performance.now() - t0, phase, name: 'light_cue' }); beep(700); $id('cue').textContent = 'Blink lightly'; $id('left').textContent = i + '/5'; await wait(800); $id('cue').textContent = 'Wait'; } await wait(1500);
   phase = 'calhard'; await hard(3, 4000);
-  phase = 'natural'; $id('note').textContent = '旁边的人：每看到一次眨眼，按一下空格'; await count(Math.round(90 / SPEED), '自然看屏幕，不用管眨眼'); $id('note').textContent = '';
-  phase = 'move'; $id('note').textContent = '旁边的人：这时看到眨眼也按空格';
-  for (const a of ['左右摇头', '换个坐姿', '低头看键盘，再抬头']) { beep(600); cues.push({ t: performance.now() - t0, phase, name: a }); await count(7, a); }
+  phase = 'natural'; $id('note').textContent = 'Observer: press space each time you see a blink'; await count(Math.round(90 / SPEED), 'Look at the screen as usual'); $id('note').textContent = '';
+  phase = 'move'; $id('note').textContent = 'Observer: keep pressing space for each blink';
+  for (const a of ['Shake your head', 'Shift in your seat', 'Look down at the keyboard then up']) { beep(600); cues.push({ t: performance.now() - t0, phase, name: a }); await count(7, a); }
   $id('note').textContent = '';
   phase = 'hard'; await hard(6, 5000);
   phase = 'idle'; beep(880); finish();
 }
-document.addEventListener('keydown', e => { if (e.code === 'Space' && (phase === 'natural' || phase === 'move')) { e.preventDefault(); if (!e.repeat) { marks.push({ t: performance.now() - t0, phase }); $id('note').textContent = '已记 ' + marks.length + ' 次'; } } });
+document.addEventListener('keydown', e => { if (e.code === 'Space' && (phase === 'natural' || phase === 'move')) { e.preventDefault(); if (!e.repeat) { marks.push({ t: performance.now() - t0, phase }); $id('note').textContent = 'Counted: ' + marks.length; } } });
 // same steps as the calibration page, then the same tracker as the background detector
 function analyse(rows, cues) {
   const of = p => rows.filter(r => r.phase === p); if (of('open').length < 15) return null;
@@ -53,10 +53,10 @@ function finish() {
 }
 function show() {
   const T = $id('res'); T.textContent = ''; const add = (a, b) => { const r = T.insertRow(); r.insertCell().textContent = a; r.insertCell().textContent = b; };
-  if (!out) { add('数据不够', '请检查光线后重测'); return; }
+  if (!out) { add('Not enough data', 'Check the lighting and try again'); return; }
   const real = $id('real').value, sec = rows[rows.length - 1].t - rows[0].t;
-  add('自然眨眼，识别到', out.natural + (real ? ' / ' + real : '')); add('其中被错当成用力眨', out.naturalAsHard); add('乱动时识别到 / 旁边的人看到', out.move + ' / ' + marks.filter(m => m.phase === 'move').length); add('用力眨，识别到', out.hardHit + ' / ' + out.hardAll);
-  add('校准时抓到的用力眨', out.calHard + ' / 3'); add('轻眨时读数下降 / 不眨时的抖动', Math.round(out.lightM.light * 100) + '% / ' + Math.round(out.lightM.noiseDip * 100) + '%'); add('用力眨时读数下降', Math.round(out.cal.depth * 100) + '%'); add('睁眼时读数抖动', (out.cal.noise * 100).toFixed(1) + '%'); add('每秒画面数', (total / sec * 1000).toFixed(0)); add('没找到脸的画面', Math.round(lost / Math.max(1, total) * 100) + '%');
+  add('Natural blinks: detected', out.natural + (real ? ' / ' + real : '')); add('Natural blinks mistaken for hard blinks', out.naturalAsHard); add('While moving: detected / seen by observer', out.move + ' / ' + marks.filter(m => m.phase === 'move').length); add('Hard blinks: detected / prompted', out.hardHit + ' / ' + out.hardAll);
+  add('Hard blinks found in calibration', out.calHard + ' / 3'); add('Light blink signal drop / noise at rest', Math.round(out.lightM.light * 100) + '% / ' + Math.round(out.lightM.noiseDip * 100) + '%'); add('Hard blink signal drop', Math.round(out.cal.depth * 100) + '%'); add('Eyes open noise', (out.cal.noise * 100).toFixed(1) + '%'); add('Frames per second', (total / sec * 1000).toFixed(0)); add('Frames without a face', Math.round(lost / Math.max(1, total) * 100) + '%');
 }
 $id('real').oninput = show; $id('go').onclick = run; $id('again').onclick = () => { $id('done').hidden = true; $id('intro').hidden = false; };
 $id('model').value = refineOn ? '1' : '0'; $id('model').onchange = e => { location.search = e.target.value === '1' ? '?refine=1' : ''; };

@@ -5,7 +5,7 @@
 // ── Calibration state ──────────────────────────────────────────
 let video, faceMesh, faces = [];
 let appState = "intro";
-let blinkCal = null, calTracker = null;      // 见 blink-core.js
+let blinkCal = null, calTracker = null;      // See blink-core.js
 let openSamples = [], hardEvents = [], softEvents = [];
 let faceSeq = 0, usedSeq = 0, liveEye = 0;
 let squeezeEAR = 0, openEAR = 0, closedEAR = 0;
@@ -14,10 +14,10 @@ let blinkTimestamps = [], blinkCount = 0;
 let avgBlinkInterval = 6.0, alertThreshold = 15.0;
 let stateStartTime = 0;
 const DURATION_RECORD    = 3000;
-const COUNTDOWN_MS       = 3000;   // 先倒数再录，避免录进准备动作
-const LIGHT_CUES         = 5;      // 轻眨次数，跟着提示音
+const COUNTDOWN_MS       = 3000;   // Count down first, so getting ready is not recorded
+const LIGHT_CUES         = 5;      // Number of light blinks, one per beep
 const LIGHT_GAP          = 2300;
-const HARD_TARGET        = 3;      // 用力眨次数
+const HARD_TARGET        = 3;      // Number of hard blinks
 const HARD_TIMEOUT       = 20000;
 const DURATION_BLINKRATE = 30000;
 
@@ -25,8 +25,8 @@ const DURATION_BLINKRATE = 30000;
 let liveEAR = 0.25, liveDebt = 0, liveTWB = 0, liveModeTime = 0;
 let liveSqueezeLeft = 0, liveBlinkCount = 0, liveSat = 100;
 let selectedMode  = "accumulation";
-let selectedStyle = "vignette";      // 提醒
-let selectedReward = "confetti";     // 奖励，"none" = 关闭
+let selectedStyle = "vignette";      // Reminder
+let selectedReward = "confetti";     // Reward, "none" = off
 let maxDebtSeen   = 0;
 let userBlinkRateSamples = [];
 let lastSampleTime = 0, lastSampleBlinkCount = 0;
@@ -35,22 +35,22 @@ let lastSampleTime = 0, lastSampleBlinkCount = 0;
 let rawBlinkLog = [];
 let lastRawBlinkCount = 0;
 
-// ── 故事B：CSV 数据收集 ─────────────────────────────────────────
+// CSV data collection
 let liveDeepBlinks = 0, liveNormalBlinks = 0;
-let liveEventLog = [];           // detector 传来的眨眼/提醒事件
+let liveEventLog = [];           // Blink and reminder events from the detector
 let liveActiveMode = "accumulation";
-let timeSeriesLog = [];          // Section1：每秒记录 debt/saturation 真实历史
+let timeSeriesLog = [];          // Section 1: real debt/saturation history, once per second
 let lastTimeSeriesSec = -1;
-let panelStartWallClock = 0;     // panel 墙钟起始时间(ms)，作为CSV时间轴基准
+let panelStartWallClock = 0;     // Panel wall clock start (ms), the time base for the CSV
 
 // ── Chart state & Scroll Track Variables ───────────────────────
 let chartAnimId = null;
-let springEAR = 0.25;     // 弹簧位置（追踪 liveEAR，产生眼睑回弹）
-let springVel = 0;        // 弹簧速度
-let twinklePhase = 0;     // 星星闪烁相位
+let springEAR = 0.25;     // Spring position (follows liveEAR, gives the eyelid its bounce)
+let springVel = 0;        // Spring velocity
+let twinklePhase = 0;     // Star twinkle phase
 
-let chartScrollOffset = 0;  // 单位：分钟，0 = 跟随最新，负数 = 往历史查看
-let isScrollLocked    = true; // true = 自动跟随，false = 用户手动停留在历史位置
+let chartScrollOffset = 0;  // In minutes: 0 = follow the latest, negative = scroll back
+let isScrollLocked    = true; // true = follow automatically, false = the user stopped at an earlier point
 let isScrollDragging  = false;
 let scrollDragStartX  = 0;
 let scrollDragStartOffset = 0;
@@ -64,7 +64,7 @@ function preload() {
 }
 
 function setup() {
-  noCanvas();   // 校准页改为 HTML（cal-ui.js），p5 只负责计时和摄像头
+  noCanvas();   // Calibration pages are HTML now (cal-ui.js); p5 only handles timing and the camera
 
   chrome.storage.local.get(
     ['isCalibrated','customThreshold','avgBlinkInterval','alertThreshold',
@@ -112,10 +112,10 @@ function setup() {
       if (s.selectedMode)      selectedMode  = s.selectedMode;
       if (s.interventionStyle) selectedStyle = s.interventionStyle;
       if (s.rewardStyle) selectedReward = s.rewardStyle;
-      // 故事B 新增字段
+      // Debt model fields
       if (s.deepBlinkCount   !== undefined) liveDeepBlinks   = s.deepBlinkCount;
       if (s.normalBlinkCount !== undefined) liveNormalBlinks = s.normalBlinkCount;
-      // 事件增量：追加到本地累积数组，按 t+type+debtBefore 去重（防止重发重复）
+      // New events: add to the local list, dropping repeats by t+type+debtBefore
       if (s.eventLogDelta && s.eventLogDelta.length) {
         s.eventLogDelta.forEach(ev => {
           const last = liveEventLog[liveEventLog.length-1];
@@ -168,7 +168,7 @@ function startPanelCamera() {
 function draw() {
   if (appState === "running") return;
 
-  // 每个新画面取一次两眼读数
+  // Read both eyes once per new frame
   let eye = null;
   if (faces.length > 0 && faces[0]?.keypoints && usedSeq !== faceSeq) {
     usedSeq = faceSeq;
@@ -185,11 +185,11 @@ function draw() {
   }
 }
 
-// ── 每一步：采集在这里，画面在 cal-ui.js ──
-// 录得好就直接进下一步；只有信号有问题才停下来问用户
+// Each step: recording happens here, drawing in cal-ui.js
+// A good recording moves straight to the next step; only a signal problem stops to ask the user
 let issue = null, stepDone = "", lastTick = 0;
 
-// 倒数中返回 true。stateStartTime 是真正开始录制的时刻
+// Returns true while counting down. stateStartTime is when recording really starts
 function countingDown(title) {
   const left = stateStartTime - millis();
   if (left <= 0) return false;
@@ -203,7 +203,7 @@ function beginStep(state) { lastTick = 0; issue = null; stepDone = ""; stateStar
 function nextStep(state, done) { beep(880, 0.25); issue = null; stepDone = done; appState = state; saveProgress(state); }
 function askUser(kind) { beep(300, 0.3); issue = kind; appState = "issue"; }
 
-// 提示音：不看屏幕也知道录完了
+// Beep, so the user knows it is done without looking at the screen
 let audioCtx = null;
 function beep(freq, sec) {
   try {
@@ -229,7 +229,7 @@ function stepOpen(eye) {
   else nextStep("light_ready", "Eyes open captured");
 }
 
-// 轻眨：跟着提示音眨，程序才知道这个人“轻轻一眨”读数掉多少
+// Light blinks: following the beeps tells the program how far this person's light blink drops the reading
 function stepLight(eye) {
   if (countingDown("Blink lightly")) { trace = []; return; }
   if (!calTracker) calTracker = new BlinkCore.LightCollector(blinkCal);
@@ -263,7 +263,7 @@ function stepHard(eye) {
   nextStep("blink_ready", "Hard blink captured");
 }
 
-// 把 blinkCal 同步到界面沿用的旧变量名
+// Copy blinkCal to the older variable names the interface still uses
 function applyCal() {
   openEAR = blinkCal.openEAR; closedEAR = blinkCal.closedEAR;
   squeezeEAR = blinkCal.squeezeEAR; customThreshold = blinkCal.threshold;
@@ -278,7 +278,7 @@ function stepNatural(eye) {
     pushTrace(calTracker.ear / openEAR);
     if (ev && !calTracker.moving) { blinkCount++; blinkTimestamps.push(millis() - stateStartTime); softEvents.push(ev); }
   }
-  // 头在动时看不准：计数和倒计时一起暂停（最多补 30 秒），平均间隔才不会被拉长
+  // Eyes cannot be read while the head moves: pause the count and the countdown together (up to 30 s extra), so the average interval is not stretched
   if (calTracker.moving && pausedMs < 30000) { const dt = Math.min(deltaTime, 200); pausedMs += dt; stateStartTime += dt; }
   const elapsed = millis() - stateStartTime, p = elapsed / DURATION_BLINKRATE, slow = 1000 / calTracker.dt < 12;
   CalUI.show("blinkrate", { title: "Measuring blink rate", sub: calTracker.moving ? "You moved. Counting is paused." : slow ? "Camera is slow. Close other tabs or apps." : "Blink however you normally do.", warn: calTracker.moving || slow,
@@ -289,7 +289,7 @@ function stepNatural(eye) {
 }
 
 function calcBlinkStats() {
-  if (blinkCount === 0) { avgBlinkInterval = -1; return; }   // 没测到就重测，不用默认值冒充基线
+  if (blinkCount === 0) { avgBlinkInterval = -1; return; }   // Nothing detected: measure again instead of passing off a default as the baseline
   if (blinkTimestamps.length < 2) { avgBlinkInterval = 5; alertThreshold = constrain(6,4,25); return; }
   const ints = []; for (let i=1;i<blinkTimestamps.length;i++) ints.push((blinkTimestamps[i]-blinkTimestamps[i-1])/1000);
   avgBlinkInterval = constrain(ints.reduce((a,b)=>a+b)/ints.length,2,20);
@@ -300,7 +300,7 @@ function saveProgress(step) {
   chrome.storage.local.set({ calibProgress: { step, blinkCal, squeezeEAR, openEAR, closedEAR, customThreshold, avgBlinkInterval, alertThreshold } });
 }
 
-// 校准页所有按钮的去向（按钮本身在 cal-ui.js）
+// Where every calibration button leads (the buttons are in cal-ui.js)
 const STEP_OF = { open:"open_ready", light:"light_ready", hard:"hard_ready", blinkrate:"blink_ready" };
 const BACK_TO = { open_ready:"intro", light_ready:"open_ready", hard_ready:"light_ready", blink_ready:"hard_ready" };
 const RUN_OF  = { open_ready:"open", light_ready:"light", hard_ready:"hard", blink_ready:"blinkrate" };
@@ -320,7 +320,7 @@ function calAction(a) {
   else if (a === "redo" && STEP_OF[appState]) beginStep(appState);
   else if (a === "retry") appState = ISSUE_RETRY[issue];
   else if (a === "continue" && ISSUE_NEXT[issue]) {
-    if (issue === "weak_hard") applyCal();          // 跳过用力眨：用轻眨推算
+    if (issue === "weak_hard") applyCal();          // Hard blinks skipped: estimate from light blinks
     appState = ISSUE_NEXT[issue]; saveProgress(appState);
   }
   else if (a === "launch" && appState === "calibrated") {
@@ -389,9 +389,9 @@ function setActiveTab(tab) {
 
 let runningButtonsReady = false;
 function initRunningButtons() {
-  if (runningButtonsReady) return;   // 重新校准后不重复绑定
+  if (runningButtonsReady) return;   // Do not bind twice after recalibration
   runningButtonsReady = true;
-  // 2.0 的内联 onclick 会被扩展 CSP 拦截，改为在此绑定
+  // Inline onclick from 2.0 is blocked by the extension CSP, so bind here
   document.getElementById('btn-restart-focus').addEventListener('click', () => chrome.runtime.sendMessage({ type:"RESTART_SESSION" }));
   document.getElementById('m-acc').addEventListener('click', () => selectMode('accumulation'));
   document.getElementById('m-inst').addEventListener('click', () => selectMode('instant'));
@@ -457,13 +457,13 @@ function selectMode(mode) {
   chrome.runtime.sendMessage({ type:"STYLE_MODE_UPDATE", mode });
 }
 
-// 提醒必须留一个；奖励可以关。选中时在网页上预览一次
+// One reminder must stay selected; the reward can be off. Selecting plays one preview on the page
 function selectCue(eff) {
   selectedStyle = eff; BlinkyUI.syncCards();
   chrome.runtime.sendMessage({ type:"STYLE_UPDATE", style: eff, preview: eff });
 }
 function selectReward(eff) {
-  // 刚关掉时鼠标还停在卡片上：先压住悬停的颜色，移开再恢复
+  // The mouse is still on the card right after switching off: hold back the hover color until it leaves
   if (eff === 'none' && selectedReward !== 'none') { const c = document.getElementById('e-' + selectedReward); c.classList.add('cool'); c.addEventListener('pointerleave', () => c.classList.remove('cool'), { once: true }); }
   else if (eff !== 'none') document.getElementById('e-' + eff).classList.remove('cool');
   selectedReward = eff; BlinkyUI.syncCards();
@@ -474,7 +474,7 @@ function exportData() {
   const baselineRate = (60 / Math.max(avgBlinkInterval, 0.1)).toFixed(2);
   let csv = "";
 
-  // ── Metadata（方便测试对账：模式/基线/导出时间）──
+  // Metadata (for matching test records: mode, baseline, export time)
   csv += "Blinky Session Export (Story B: tear-film debt model)\n";
   csv += "Algorithm,2.5 (not comparable with earlier versions)\n";
   csv += `Mode,${liveActiveMode}\n`;
@@ -484,14 +484,14 @@ function exportData() {
   csv += `Export_Time,${new Date().toISOString()}\n`;
   csv += "\n";
 
-  // ── Section 1：时间序列（每秒真实 debt/saturation/眨眼率）──
+  // Section 1: time series (debt, saturation and blink rate, once per second)
   csv += "Section 1: Time Series (per second)\n";
   csv += "Time_Sec,Debt,Saturation,TimeWithoutBlink_Sec,Inst_Blink_Rate,Baseline_Rate\n";
   timeSeriesLog.forEach(r => {
     csv += `${r.t.toFixed(1)},${r.debt.toFixed(1)},${r.sat.toFixed(0)},${r.twb.toFixed(1)},${r.rate.toFixed(1)},${r.base.toFixed(1)}\n`;
   });
 
-  // ── Section 2：眨眼事件（区分深眨/浅眨 + 还债前后）──
+  // Section 2: blink events (hard or light, debt before and after)
   csv += "\nSection 2: Blink Events\n";
   csv += "Time_Sec,Blink_Type,RW_Depth,Debt_Before,Debt_After\n";
   (liveEventLog || []).forEach(e => {
@@ -501,7 +501,7 @@ function exportData() {
     }
   });
 
-  // ── Section 3：干预事件（提醒脉冲 / 响应延迟）──
+  // Section 3: reminder events (pulse and response delay)
   csv += "\nSection 3: Intervention Events\n";
   csv += "Time_Sec,Event,Debt_At_Event,Response_Latency_Sec\n";
   (liveEventLog || []).forEach(e => {
@@ -543,7 +543,7 @@ function updateRunningView() {
   const briefEl = document.getElementById('brief-stats');
   if (briefEl) briefEl.innerHTML = `Blink Rate: <span class="${statusCls}">${pct}%</span> below normal<br><span class="${statusCls}">Status: ${statusTxt}</span>`;
 
-  // cam-cvs 由 panel-ui.js 每帧绘制；brief-cvs 同理
+  // cam-cvs is drawn every frame by panel-ui.js, and so is brief-cvs
 
   if (liveBlinkCount > lastRawBlinkCount) {
     const wt = panelStartWallClock ? (Date.now() - panelStartWallClock)/1000 : 0;
@@ -551,23 +551,23 @@ function updateRunningView() {
     lastRawBlinkCount = liveBlinkCount;
   }
 
-  // 故事B：每过1秒记录一次真实历史（debt/saturation），供 CSV Section1。
-  // 用 panel 自己的墙钟时间(panelWallClock)作为记录时间轴，不依赖 detector 的
-  // modeTime——后者在切标签页时会跳变，曾导致历史被误清空。墙钟单调递增，永不丢历史。
+  // Record real history once per second (debt/saturation) for CSV section 1.
+  // Uses the panel's own wall clock (panelWallClock) as the time base, not the detector's
+  // modeTime, which jumps when switching tabs and once cleared the history by mistake. The wall clock only goes up, so history is kept.
   if (panelStartWallClock === 0) panelStartWallClock = Date.now();
   const wallSec = (Date.now() - panelStartWallClock) / 1000;
   const nowSec = Math.floor(wallSec);
   if (nowSec !== lastTimeSeriesSec && wallSec > 0) {
     lastTimeSeriesSec = nowSec;
     const baseRate = 60 / Math.max(avgBlinkInterval, 0.1);
-    // 瞬时眨眼率：用最近60秒窗口内的眨眼数（从 rawBlinkLog 数），不是累计平均
+    // Current blink rate: blinks in the last 60 seconds (from rawBlinkLog), not a running average
     let instRate = 0;
     if (rawBlinkLog.length >= 2) {
       const windowStart = Math.max(0, wallSec - 60);
       const inWindow = rawBlinkLog.filter(b => b.wt >= windowStart);
-      const span = Math.max(wallSec - windowStart, 1) / 60; // 分钟
+      const span = Math.max(wallSec - windowStart, 1) / 60; // Minutes
       instRate = inWindow.length / span;
-      if (instRate > 100) instRate = 0; // 防御：异常值丢弃
+      if (instRate > 100) instRate = 0; // Safety check: drop abnormal values
     }
     timeSeriesLog.push({
       t: wallSec,
@@ -618,7 +618,7 @@ function updateRunningView() {
 }
 
 // ════════════════════════════════════════════════════════════
-// 共享：弹簧物理（绘制见 panel-ui.js）
+// Shared: spring physics (drawing is in panel-ui.js)
 // ════════════════════════════════════════════════════════════
 function updateSpring() {
   springVel  = springVel * 0.65 + (liveEAR - springEAR) * 0.20;

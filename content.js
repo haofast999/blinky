@@ -1,10 +1,10 @@
 // ================================================================
-// content.js  —  Blinky 网页注入层
-// 负责：1. 注入悬浮窗  2. 注入检测 iframe  3. 视觉干预
+// content.js: the layer Blinky adds to web pages
+// 1. Adds the floating panel  2. Adds the detection iframe  3. Shows the visual effects
 // ================================================================
 
 
-// 更新插件后，没刷新的旧网页已经和插件断开：安静停下，不报错
+// After an update, pages that were not refreshed lose the extension: stop quietly without errors
 function tell(msg, cb) {
   try { if (!chrome.runtime?.id) return; const p = cb ? chrome.runtime.sendMessage(msg, r => { if (!chrome.runtime.lastError) cb(r); }) : chrome.runtime.sendMessage(msg); p?.catch?.(() => {}); } catch (e) {}
 }
@@ -37,7 +37,7 @@ function initBlinky() {
     border:1px solid rgba(255,255,255,.4);opacity:0;
   `;
 
-  const PANEL_W_COLLAPSED = 134, PANEL_W_ALERT = 206, PANEL_W_EXPANDED = 347;   // 收起 / 收起且有提醒 / 展开
+  const PANEL_W_COLLAPSED = 134, PANEL_W_ALERT = 206, PANEL_W_EXPANDED = 347;   // Collapsed / collapsed with a reminder / expanded
   const PANEL_H_TITLEBAR  = 48,  PANEL_H_CONTENT  = 587;
   const PANEL_H_COLLAPSED = 40;
   const PANEL_H_EXPANDED  = PANEL_H_TITLEBAR + PANEL_H_CONTENT;
@@ -83,7 +83,7 @@ function initBlinky() {
   `;
   panelIframe.allow = "camera";
 
-  // 玻璃是独立底层：内容叠在它上面，不会被一起模糊
+  // The glass is a separate layer underneath, so the content on top is not blurred with it
   const glassLayer = document.createElement('div');
   glassLayer.style.cssText = 'position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:rgba(255,255,255,.12);';
   glassLayer.style.backdropFilter = glassBackdrop();
@@ -98,7 +98,7 @@ function initBlinky() {
   document.body.appendChild(centralPrompt);
   document.body.appendChild(container);
 
-  // 位置一律记“离右边多远”：收起、展开时右上角不动，展开后也不会跑出屏幕
+  // Position is stored as the distance from the right edge: the top right corner stays put when the panel opens, and it never leaves the screen
   let alertOn = false, wantRight = 12, wantTop = 12, lensTimer = null;
   const viewW = () => document.documentElement.clientWidth || window.innerWidth;
   const size = () => isExpanded ? [PANEL_W_EXPANDED, PANEL_H_EXPANDED] : [alertOn ? PANEL_W_ALERT : PANEL_W_COLLAPSED, PANEL_H_COLLAPSED];
@@ -111,11 +111,11 @@ function initBlinky() {
   function readPosition(state) {
     const l = state.panelLeft, t = parseInt(state.panelTop);
     if (typeof l === 'string' && l.startsWith('r:')) wantRight = parseInt(l.slice(2)) || 0;
-    else if (!isNaN(parseInt(l))) wantRight = Math.max(0, viewW() - parseInt(l) - size()[0]);   // 旧版记录
+    else if (!isNaN(parseInt(l))) wantRight = Math.max(0, viewW() - parseInt(l) - size()[0]);   // Position saved by older versions
     if (!isNaN(t)) wantTop = t;
   }
   function refit() {
-    // 折射贴图按尺寸生成：伸缩过程中只用磨砂，停稳后再加边缘折射
+    // The refraction map depends on size: use frost only while resizing, add edge refraction once it settles
     glassLayer.style.backdropFilter = glassBackdrop();
     clearTimeout(lensTimer);
     lensTimer = setTimeout(() => { glassLayer.style.backdropFilter = glassBackdrop(isExpanded ? 'blinky-lens-open' : alertOn ? 'blinky-lens-alert' : 'blinky-lens-shut'); }, 340);
@@ -187,7 +187,7 @@ function initBlinky() {
     }
     if (document.hidden) return;
     applyCue(state, overlay, centralPrompt);
-    // 奖励和预览：序号变大才播放，刚打开网页时不补播
+    // Reward and preview: play only when the number goes up, never replay on page load
     const from = () => { const b = container.getBoundingClientRect(); return [b.left + (isExpanded ? 40 : b.width / 2), b.top + 24]; };
     if (seen.reward !== null && state.rewardSeq > seen.reward) BlinkyFX.play(state.rewardKind, from());
     if (seen.preview !== null && state.previewSeq > seen.preview) {
@@ -195,8 +195,8 @@ function initBlinky() {
       else BlinkyFX.play(state.previewKind, from());
     }
     seen.reward = state.rewardSeq || 0; seen.preview = state.previewSeq || 0;
-    updateTitleAlert(state);  // 故事B：折叠态 titleBar 提醒
-    if (alertOn !== !!state.debtHigh) { alertOn = !!state.debtHigh; if (!isExpanded) refit(); }   // 提醒时小条变长，放得下文字
+    updateTitleAlert(state);  // Reminder in the collapsed title bar
+    if (alertOn !== !!state.debtHigh) { alertOn = !!state.debtHigh; if (!isExpanded) refit(); }   // The bar widens during a reminder so the text fits
   });
 
   document.addEventListener('visibilitychange', () => {
@@ -206,12 +206,12 @@ function initBlinky() {
 }
 
 // ================================================================
-// Part 2：提醒（盖住整个网页，2 秒后自动恢复）。奖励在 effects.js
+// Part 2: reminder (covers the whole page, clears by itself after 2 s). Rewards are in effects.js
 // ================================================================
 const cue = { want: 100, now: 100, raf: 0, preview: 0, style: 'vignette' };
 
 function paintCue(overlay, prompt, style, sat) {
-  const k = (100 - sat) / 100;   // 0 = 正常，0.8 = 最强
+  const k = (100 - sat) / 100;   // 0 = normal, 0.8 = strongest
   overlay.style.background     = style === 'blur' || k < .01 ? 'none' : `radial-gradient(circle,transparent 35%,rgba(0,0,0,${k * 0.88}) 88%)`;
   overlay.style.backdropFilter = style === 'blur' && k >= .01 ? `blur(${k * 12}px)` : 'none';
   prompt.textContent = 'Blink hard once';
@@ -219,7 +219,7 @@ function paintCue(overlay, prompt, style, sat) {
   prompt.style.opacity = Math.min(1, k / 0.5);
 }
 
-// 后台每秒只发约 12 次状态，这里补成逐帧，明暗变化才顺
+// The background sends about 12 updates per second; fill in every frame here so the change looks smooth
 function applyCue(state, overlay, prompt) {
   cue.style = state.interventionStyle === 'blur' ? 'blur' : 'vignette';
   cue.want = state.saturation != null ? state.saturation : 100;
@@ -233,7 +233,7 @@ function applyCue(state, overlay, prompt) {
   cue.raf = requestAnimationFrame(step);
 }
 
-// 点卡片时的预览，节奏与真实提醒相同：0.5 秒出现，1 秒停留，0.5 秒恢复
+// Preview on card click, same timing as a real reminder: 0.5 s in, 1 s hold, 0.5 s out
 function previewCue(overlay, prompt, style) {
   const id = cue.preview = performance.now();
   const step = () => {
@@ -245,13 +245,13 @@ function previewCue(overlay, prompt, style) {
   requestAnimationFrame(step);
 }
 
-// 故事B：折叠态 titleBar 提醒 —— debt 高于阈值时显示 "Blink hard 💧"，白色闪动
-// 注意：只改 titleBar 文字与颜色，不动任何布局/尺寸
+// Collapsed title bar reminder: shows "Blink hard 💧" flashing in white when debt is above the threshold
+// Only changes the title bar text and color, never the layout or size
 function updateTitleAlert(state) {
   const label = document.getElementById('blinky-title-label');
   if (!label) return;
 
-  // 注入闪动动画（只注入一次）
+  // Add the flashing animation (once only)
   if (!document.getElementById('blinky-title-css')) {
     const s = document.createElement('style');
     s.id = 'blinky-title-css';
@@ -268,14 +268,14 @@ function updateTitleAlert(state) {
   }
 
   if (state.debtHigh) {
-    // 债务高 → 提示用力眨眼（不改布局，只换文字 + 白色闪动）
+    // High debt: ask for a hard blink (new text and white flash, same layout)
     if (label.textContent.trim() !== 'Blink hard 💧') {
       label.textContent = 'Blink hard 💧';
     }
     label.classList.add('blinky-title-alert');
     label.style.color = '#fff';
   } else {
-    // 恢复正常
+    // Back to normal
     if (label.textContent.trim() !== 'Blinky') {
       label.textContent = 'Blinky';
     }
