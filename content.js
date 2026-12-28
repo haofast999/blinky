@@ -1,9 +1,13 @@
 // ================================================================
-// content.js  —  Blinky 网页注入层
-// 负责：1. 注入悬浮窗  2. 注入检测 iframe  3. 视觉干预
+// content.js: the layer Blinky adds to web pages
+// 1. Adds the floating panel  2. Adds the detection iframe  3. Shows the visual effects
 // ================================================================
 
-let lastSaturation = 100;
+
+// After an update, pages that were not refreshed lose the extension: stop quietly without errors
+function tell(msg, cb) {
+  try { if (!chrome.runtime?.id) return; const p = cb ? chrome.runtime.sendMessage(msg, r => { if (!chrome.runtime.lastError) cb(r); }) : chrome.runtime.sendMessage(msg); p?.catch?.(() => {}); } catch (e) {}
+}
 
 function initBlinky() {
   if (!document.body) { setTimeout(initBlinky, 100); return; }
@@ -21,16 +25,6 @@ function initBlinky() {
   overlay.style.cssText = `
     position:fixed;top:0;left:0;width:100vw;height:100vh;
     pointer-events:none;z-index:2147483640;
-    transition:background 0.3s,backdrop-filter 0.3s;
-  `;
-
-  const focusRing = document.createElement('div');
-  focusRing.id = 'blinky-focus-ring';
-  focusRing.style.cssText = `
-    position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);
-    border-radius:50%;border:5px solid #00ffaa;
-    pointer-events:none;z-index:2147483641;display:none;
-    transition:width 0.3s,height 0.3s,border-color 0.3s;box-sizing:border-box;
   `;
 
   const centralPrompt = document.createElement('div');
@@ -38,16 +32,14 @@ function initBlinky() {
   centralPrompt.style.cssText = `
     position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);
     z-index:2147483642;pointer-events:none;
-    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
-    font-size:15px;font-weight:bold;color:#00ffaa;text-align:center;
-    background:rgba(15,15,35,0.88);padding:12px 22px;border-radius:24px;
-    border:1px solid rgba(0,255,170,0.35);display:none;
-    text-shadow:0 1px 8px rgba(0,0,0,0.8);transition:opacity 0.3s;
+    font:400 20px/1 'Blinky Nico',Arial,sans-serif;color:#fff;text-align:center;white-space:nowrap;
+    background:rgba(13,13,13,.86);padding:15px 24px;border-radius:20px;
+    border:1px solid rgba(255,255,255,.4);opacity:0;
   `;
 
-  const PANEL_W_COLLAPSED = 230, PANEL_W_EXPANDED = 361;
-  const PANEL_H_TITLEBAR  = 36,  PANEL_H_CONTENT  = 620;
-  const PANEL_H_COLLAPSED = PANEL_H_TITLEBAR;
+  const PANEL_W_COLLAPSED = 134, PANEL_W_ALERT = 206, PANEL_W_EXPANDED = 347;   // Collapsed / collapsed with a reminder / expanded
+  const PANEL_H_TITLEBAR  = 48,  PANEL_H_CONTENT  = 587;
+  const PANEL_H_COLLAPSED = 40;
   const PANEL_H_EXPANDED  = PANEL_H_TITLEBAR + PANEL_H_CONTENT;
   let isExpanded = false;
 
@@ -56,201 +48,217 @@ function initBlinky() {
   container.style.cssText = `
     position:fixed;top:12px;right:12px;
     width:${PANEL_W_COLLAPSED}px;height:${PANEL_H_COLLAPSED}px;
-    z-index:2147483647;border-radius:12px;overflow:hidden;
-    box-shadow:0 4px 20px rgba(0,0,0,0.18);
+    z-index:2147483647;border-radius:20px;overflow:hidden;
+    box-shadow:0 18px 50px rgba(0,0,0,.28);
     transition:height 0.3s cubic-bezier(0.25,0.8,0.25,1),
-               width  0.3s cubic-bezier(0.25,0.8,0.25,1);
+               width  0.3s cubic-bezier(0.25,0.8,0.25,1),
+               right  0.3s cubic-bezier(0.25,0.8,0.25,1),
+               top    0.3s cubic-bezier(0.25,0.8,0.25,1);
   `;
 
   const titleBar = document.createElement('div');
   titleBar.style.cssText = `
     width:100%;height:${PANEL_H_TITLEBAR}px;
-    background:#e7e7e7;
-    border-bottom:1px solid rgba(0,0,0,0.12);
-    display:flex;align-items:center;justify-content:space-between;
-    padding:0 14px;box-sizing:border-box;cursor:grab;user-select:none;
+    background:transparent;
+    display:flex;align-items:center;justify-content:flex-end;gap:7px;
+    padding:0 15px;box-sizing:border-box;cursor:grab;user-select:none;
   `;
   titleBar.innerHTML = `
-    <span id="blinky-title-label" style="color:#000;font-size:13px;font-weight:bold;letter-spacing:0.5px;
-      font-family:'Nico Moji','Courier New',monospace;transition:color 0.3s;">
-      👁 Blinky
-    </span>
-    <button id="xinliu-toggle" style="background:none;border:1.5px solid #000;
-      color:#000;border-radius:6px;width:22px;height:22px;cursor:pointer;
-      font-size:14px;display:flex;align-items:center;justify-content:center;
-      line-height:1;">
-      −
-    </button>
+    <span id="blinky-title-label">Blinky</span>
+    <button id="xinliu-toggle" title="Collapse or expand">−</button>
   `;
   const toggleBtn = titleBar.querySelector('#xinliu-toggle');
+  titleBar.querySelector('#blinky-title-label').style.cssText =
+    "color:rgba(255,255,255,.85);font:400 18px/1 'Blinky Nico','Courier New',monospace;letter-spacing:0;white-space:nowrap;transition:color .3s;";
+  toggleBtn.style.cssText = `all:unset;box-sizing:border-box;width:27px;height:19px;border:1px solid #fff;border-radius:20px;
+    color:#fff;cursor:pointer;font:16px/16px Arial,sans-serif;text-align:center;transition:background .2s;`;
+  toggleBtn.addEventListener('mouseenter', () => { toggleBtn.style.background = 'rgba(0,214,110,.45)'; });
+  toggleBtn.addEventListener('mouseleave', () => { toggleBtn.style.background = 'none'; });
 
   const panelIframe = document.createElement('iframe');
   panelIframe.src = chrome.runtime.getURL('panel.html');
   panelIframe.style.cssText = `
     width:100%;height:0px;border:none;display:block;
-    background:#e7e7e7;visibility:hidden;pointer-events:none;
+    background:transparent;color-scheme:light;visibility:hidden;pointer-events:none;
   `;
   panelIframe.allow = "camera";
 
+  // The glass is a separate layer underneath, so the content on top is not blurred with it
+  const glassLayer = document.createElement('div');
+  glassLayer.style.cssText = 'position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:rgba(255,255,255,.12);';
+  glassLayer.style.backdropFilter = glassBackdrop();
+  titleBar.style.position = panelIframe.style.position = 'relative';
+  container.appendChild(glassLayer);
   container.appendChild(titleBar);
   container.appendChild(panelIframe);
+  container.appendChild(glassRim());
+  installGlass([['blinky-lens-open', PANEL_W_EXPANDED, PANEL_H_EXPANDED], ['blinky-lens-shut', PANEL_W_COLLAPSED, PANEL_H_COLLAPSED], ['blinky-lens-alert', PANEL_W_ALERT, PANEL_H_COLLAPSED]]);
   document.body.appendChild(detectorFrame);
   document.body.appendChild(overlay);
-  document.body.appendChild(focusRing);
   document.body.appendChild(centralPrompt);
   document.body.appendChild(container);
 
+  // Position is stored as the distance from the right edge: the top right corner stays put when the panel opens, and it never leaves the screen
+  let alertOn = false, wantRight = 12, wantTop = 12, lensTimer = null;
+  const viewW = () => document.documentElement.clientWidth || window.innerWidth;
+  const size = () => isExpanded ? [PANEL_W_EXPANDED, PANEL_H_EXPANDED] : [alertOn ? PANEL_W_ALERT : PANEL_W_COLLAPSED, PANEL_H_COLLAPSED];
+  function place() {
+    const [w, h] = size();
+    container.style.left = 'auto';
+    container.style.right = Math.max(0, Math.min(wantRight, viewW() - w)) + 'px';
+    container.style.top = Math.max(0, Math.min(wantTop, window.innerHeight - h)) + 'px';
+  }
+  function readPosition(state) {
+    const l = state.panelLeft, t = parseInt(state.panelTop);
+    if (typeof l === 'string' && l.startsWith('r:')) wantRight = parseInt(l.slice(2)) || 0;
+    else if (!isNaN(parseInt(l))) wantRight = Math.max(0, viewW() - parseInt(l) - size()[0]);   // Position saved by older versions
+    if (!isNaN(t)) wantTop = t;
+  }
+  function refit() {
+    // The refraction map depends on size: use frost only while resizing, add edge refraction once it settles
+    glassLayer.style.backdropFilter = glassBackdrop();
+    clearTimeout(lensTimer);
+    lensTimer = setTimeout(() => { glassLayer.style.backdropFilter = glassBackdrop(isExpanded ? 'blinky-lens-open' : alertOn ? 'blinky-lens-alert' : 'blinky-lens-shut'); }, 340);
+    container.style.width = size()[0] + 'px'; container.style.height = size()[1] + 'px';
+    place();
+  }
+  window.addEventListener('resize', place);
+
   function applyExpanded(expand) {
     isExpanded = expand;
+    refit();
+    titleBar.style.height = (expand ? PANEL_H_TITLEBAR : PANEL_H_COLLAPSED) + 'px';
     if (expand) {
-      container.style.width = PANEL_W_EXPANDED + 'px';
-      container.style.height = PANEL_H_EXPANDED + 'px';
       panelIframe.style.visibility = 'visible';
       panelIframe.style.height = PANEL_H_CONTENT + 'px';
       panelIframe.style.pointerEvents = 'auto';
-      toggleBtn.textContent = '−'; toggleBtn.style.color = '#000';
+      toggleBtn.textContent = '−';
     } else {
-      container.style.width = PANEL_W_COLLAPSED + 'px';
-      container.style.height = PANEL_H_COLLAPSED + 'px';
       panelIframe.style.visibility = 'hidden';
       panelIframe.style.height = '0px';
       panelIframe.style.pointerEvents = 'none';
-      toggleBtn.textContent = '+'; toggleBtn.style.color = '#000';
+      toggleBtn.textContent = '+';
     }
   }
 
   toggleBtn.addEventListener('click', () => {
     applyExpanded(!isExpanded);
-    chrome.runtime.sendMessage({ type:"UI_STATE_CHANGE", isExpanded });
+    tell({ type:"UI_STATE_CHANGE", isExpanded });
   });
 
-  chrome.runtime.sendMessage({ type:"REQUEST_GLOBAL_STATE" }, (state) => {
+  tell({ type:"REQUEST_GLOBAL_STATE" }, (state) => {
     if (!state) return;
+    seen.reward = state.rewardSeq || 0; seen.preview = state.previewSeq || 0;
+    readPosition(state);
     applyExpanded(state.isExpanded || false);
-    const l = parseInt(state.panelLeft), t = parseInt(state.panelTop);
-    if (!isNaN(l) && !isNaN(t) &&
-        l >= 0 && l <= window.innerWidth - 50 &&
-        t >= 0 && t <= window.innerHeight - 30) {
-      container.style.right = 'auto';
-      container.style.left = l + 'px';
-      container.style.top  = t + 'px';
-    }
   });
 
+  const seen = { reward: null, preview: null };
+  const CONTAINER_MOTION = container.style.transition;
   let isDragging = false, dOffX = 0, dOffY = 0;
   titleBar.addEventListener('mousedown', (e) => {
     if (e.target.id === 'xinliu-toggle') return;
     isDragging = true;
+    container.style.transition = 'none';
     dOffX = e.clientX - container.getBoundingClientRect().left;
     dOffY = e.clientY - container.getBoundingClientRect().top;
     titleBar.style.cursor = 'grabbing';
   });
   document.addEventListener('mousemove', (e) => {
     if (!isDragging) return;
-    const nl = Math.max(0, Math.min(e.clientX - dOffX, window.innerWidth  - container.offsetWidth));
+    const nl = Math.max(0, Math.min(e.clientX - dOffX, viewW() - container.offsetWidth));
     const nt = Math.max(0, Math.min(e.clientY - dOffY, window.innerHeight - container.offsetHeight));
-    container.style.right = 'auto';
-    container.style.left = nl + 'px';
-    container.style.top  = nt + 'px';
+    wantRight = viewW() - nl - container.offsetWidth; wantTop = nt;
+    place();
   });
   document.addEventListener('mouseup', () => {
     if (!isDragging) return;
     isDragging = false; titleBar.style.cursor = 'grab';
-    const r = container.getBoundingClientRect();
-    chrome.runtime.sendMessage({ type:"UI_STATE_CHANGE",
-      panelLeft: Math.round(r.left), panelTop: Math.round(r.top) });
+    container.style.transition = CONTAINER_MOTION;
+    tell({ type:"UI_STATE_CHANGE", panelLeft: 'r:' + Math.round(wantRight), panelTop: Math.round(wantTop) });
   });
 
   chrome.runtime.onMessage.addListener((msg) => {
     if (msg.type !== "GLOBAL_STATE_SYNC" || !msg.state) return;
     const state = msg.state;
-    if (!isDragging) {
-      const l = parseInt(state.panelLeft), t = parseInt(state.panelTop);
-      if (!isNaN(l) && !isNaN(t) &&
-          l >= 0 && l <= window.innerWidth - 50 &&
-          t >= 0 && t <= window.innerHeight - 30) {
-        container.style.right = 'auto';
-        container.style.left = l + 'px';
-        container.style.top  = t + 'px';
-      }
-    }
+    if (!isDragging) { readPosition(state); place(); }
     if (state.isExpanded !== undefined && state.isExpanded !== isExpanded) {
       applyExpanded(state.isExpanded);
     }
-    applyIntervention(state, overlay, focusRing, centralPrompt);
-    updateTitleAlert(state);  // 故事B：折叠态 titleBar 提醒
+    if (document.hidden) return;
+    applyCue(state, overlay, centralPrompt);
+    // Reward and preview: play only when the number goes up, never replay on page load
+    const from = () => { const b = container.getBoundingClientRect(); return [b.left + (isExpanded ? 40 : b.width / 2), b.top + 24]; };
+    if (seen.reward !== null && state.rewardSeq > seen.reward) BlinkyFX.play(state.rewardKind, from());
+    if (seen.preview !== null && state.previewSeq > seen.preview) {
+      if (state.previewKind === 'vignette' || state.previewKind === 'blur') previewCue(overlay, centralPrompt, state.previewKind);
+      else BlinkyFX.play(state.previewKind, from());
+    }
+    seen.reward = state.rewardSeq || 0; seen.preview = state.previewSeq || 0;
+    updateTitleAlert(state);  // Reminder in the collapsed title bar
+    if (alertOn !== !!state.debtHigh) { alertOn = !!state.debtHigh; if (!isExpanded) refit(); }   // The bar widens during a reminder so the text fits
   });
 
   document.addEventListener('visibilitychange', () => {
-    overlay.style.background = 'none';
-    overlay.style.backdropFilter = 'none';
-    focusRing.style.display = 'none';
-    centralPrompt.style.display = 'none';
-    lastSaturation = 100;
+    paintCue(overlay, centralPrompt, 'vignette', 100);
+    cue.now = cue.want = 100; cue.preview = 0;
   });
 }
 
 // ================================================================
-// Part 2：视觉干预
+// Part 2: reminder (covers the whole page, clears by itself after 2 s). Rewards are in effects.js
 // ================================================================
-function applyIntervention(state, overlay, focusRing, centralPrompt) {
-  const style = state.interventionStyle || "vignette";
-  const sat   = state.saturation != null ? state.saturation : 100;
+const cue = { want: 100, now: 100, raf: 0, preview: 0, style: 'vignette' };
 
-  overlay.style.background      = 'none';
-  overlay.style.backgroundColor = 'transparent';
-  overlay.style.backdropFilter  = 'none';
-  focusRing.style.display       = 'none';
-  centralPrompt.style.display   = 'none';
-
-  if (style === "vignette") {
-    const alpha = (100 - sat) / 100 * 0.88;
-    overlay.style.background =
-      `radial-gradient(circle,transparent 35%,rgba(0,0,0,${alpha}) 88%)`;
-  }
-  else if (style === "blackout") {
-    overlay.style.backgroundColor = `rgba(0,0,0,${(100-sat)/100*0.95})`;
-  }
-  else if (style === "ring") {
-    const t    = (100 - sat) / 100;
-    const size = Math.floor(60 + 140 * t);
-    const hue  = 140 + 210 * t;
-    focusRing.style.width       = size + 'px';
-    focusRing.style.height      = size + 'px';
-    focusRing.style.borderColor = `hsl(${hue},100%,50%)`;
-    focusRing.style.display     = 'block';
-  }
-  else if (style === "blur") {
-    overlay.style.backdropFilter = `blur(${(100-sat)/100*12}px)`;
-  }
-  else if (style === "confetti") {
-    if (lastSaturation < 95 && sat >= 95) triggerConfetti();
-  }
-
-  if ((style === "vignette" || style === "blackout") && sat < 88) {
-    centralPrompt.style.display = 'block';
-    centralPrompt.textContent = state.squeezeLeft > 0
-      ? `Squeeze Eyes: ${state.squeezeLeft} Left`
-      : "Blink Deeply to Repay Debt";
-  }
-
-  lastSaturation = sat;
+function paintCue(overlay, prompt, style, sat) {
+  const k = (100 - sat) / 100;   // 0 = normal, 0.8 = strongest
+  overlay.style.background     = style === 'blur' || k < .01 ? 'none' : `radial-gradient(circle,transparent 35%,rgba(0,0,0,${k * 0.88}) 88%)`;
+  overlay.style.backdropFilter = style === 'blur' && k >= .01 ? `blur(${k * 12}px)` : 'none';
+  prompt.textContent = 'Blink hard once';
+  prompt.style.display = k < .01 ? 'none' : 'block';
+  prompt.style.opacity = Math.min(1, k / 0.5);
 }
 
-// 故事B：折叠态 titleBar 提醒 —— debt 高于阈值时显示 "Blink hard 💧"，褐色闪动
-// 注意：只改 titleBar 文字与颜色，不动任何布局/尺寸
+// The background sends about 12 updates per second; fill in every frame here so the change looks smooth
+function applyCue(state, overlay, prompt) {
+  cue.style = state.interventionStyle === 'blur' ? 'blur' : 'vignette';
+  cue.want = state.saturation != null ? state.saturation : 100;
+  if (cue.raf || cue.preview || (cue.want >= 99.5 && cue.now >= 99.5)) return;
+  const step = () => {
+    cue.raf = 0; if (cue.preview) return;
+    cue.now += (cue.want - cue.now) * 0.25; if (Math.abs(cue.want - cue.now) < 0.3) cue.now = cue.want;
+    paintCue(overlay, prompt, cue.style, cue.now);
+    if (cue.now < 100) cue.raf = requestAnimationFrame(step);
+  };
+  cue.raf = requestAnimationFrame(step);
+}
+
+// Preview on card click, same timing as a real reminder: 0.5 s in, 1 s hold, 0.5 s out
+function previewCue(overlay, prompt, style) {
+  const id = cue.preview = performance.now();
+  const step = () => {
+    if (cue.preview !== id) return;
+    const p = (performance.now() - id) / 1000, d = p < .5 ? p / .5 : p < 1.5 ? 1 : p < 2 ? (2 - p) / .5 : 0;
+    paintCue(overlay, prompt, style, 100 - 80 * d);
+    if (p < 2) requestAnimationFrame(step); else { cue.preview = 0; cue.now = 100; }
+  };
+  requestAnimationFrame(step);
+}
+
+// Collapsed title bar reminder: shows "Blink hard 💧" flashing in white when debt is above the threshold
+// Only changes the title bar text and color, never the layout or size
 function updateTitleAlert(state) {
   const label = document.getElementById('blinky-title-label');
   if (!label) return;
 
-  // 注入闪动动画（只注入一次）
+  // Add the flashing animation (once only)
   if (!document.getElementById('blinky-title-css')) {
     const s = document.createElement('style');
     s.id = 'blinky-title-css';
     s.textContent = `
       @keyframes blinky-title-pulse {
-        0%,100% { color:#8a5a2b; opacity:0.65; }
-        50%     { color:#c97b34; opacity:1; }
+        0%,100% { opacity:1; text-shadow:0 0 10px rgba(255,255,255,.75); }
+        50%     { opacity:.25; text-shadow:none; }
       }
       .blinky-title-alert {
         animation: blinky-title-pulse 1s ease-in-out infinite;
@@ -260,50 +268,19 @@ function updateTitleAlert(state) {
   }
 
   if (state.debtHigh) {
-    // 债务高 → 提示用力眨眼（不改布局，只换文字 + 褐色闪动）
-    if (label.textContent.trim() !== '👁 Blink hard 💧') {
-      label.textContent = '👁 Blink hard 💧';
+    // High debt: ask for a hard blink (new text and white flash, same layout)
+    if (label.textContent.trim() !== 'Blink hard 💧') {
+      label.textContent = 'Blink hard 💧';
     }
     label.classList.add('blinky-title-alert');
+    label.style.color = '#fff';
   } else {
-    // 恢复正常
-    if (label.textContent.trim() !== '👁 Blinky') {
-      label.textContent = '👁 Blinky';
+    // Back to normal
+    if (label.textContent.trim() !== 'Blinky') {
+      label.textContent = 'Blinky';
     }
     label.classList.remove('blinky-title-alert');
-    label.style.color = '#000';
-  }
-}
-
-function triggerConfetti() {
-  if (!document.getElementById('blinky-confetti-css')) {
-    const s = document.createElement('style');
-    s.id = 'blinky-confetti-css';
-    s.textContent = `
-      @keyframes blinky-fall {
-        from{top:-20px;opacity:1;transform:rotate(0deg)}
-        to{top:110vh;opacity:0;transform:rotate(720deg)}
-      }
-      .blinky-confetti{
-        position:fixed;pointer-events:none;z-index:2147483643;
-        animation:blinky-fall 1.5s ease-out forwards;
-      }
-    `;
-    document.head.appendChild(s);
-  }
-  const colors = ['#00ffaa','#ffaa00','#e94560','#00aaff','#ffffff','#aa00ff'];
-  for (let i = 0; i < 24; i++) {
-    const el = document.createElement('div');
-    el.className = 'blinky-confetti';
-    const sz = 8 + Math.floor(Math.random() * 7);
-    el.style.cssText = `
-      width:${sz}px;height:${sz}px;
-      background:${colors[Math.floor(Math.random()*colors.length)]};
-      left:${Math.random()*100}vw;top:-20px;
-      border-radius:${Math.random()>0.5?'50%':'2px'};
-    `;
-    document.body.appendChild(el);
-    setTimeout(() => el.remove(), 1600);
+    label.style.color = 'rgba(255,255,255,.85)';
   }
 }
 
