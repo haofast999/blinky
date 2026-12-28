@@ -1,173 +1,141 @@
 <!DOCTYPE html>
-<html lang="zh">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta http-equiv="Permissions-Policy" content="camera=*">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Nico+Moji&display=swap" rel="stylesheet">
   <style>
-    * { margin:0; padding:0; box-sizing:border-box; }
-    html, body { width:361px; background:#e7e7e7; overflow:hidden;
-      font-family:'Nico Moji','Courier New',monospace; }
+@font-face{font-family:'Nico Moji';src:url(fonts/NicoMoji.woff2) format('woff2')}
+@property --r{syntax:'<length>';inherits:true;initial-value:0px}
+*{box-sizing:border-box;margin:0;padding:0}
+/* Transparent on purpose: the glass itself is drawn by content.js behind this iframe */
+html,body{width:347px;height:587px;background:transparent;overflow:hidden;font-family:'Nico Moji','Courier New',monospace;color:#fff;user-select:none}
+#cal-wrap{position:absolute;left:0;top:-48px;width:347px;height:635px;display:block}
+/* Calibration */
+.c-page{position:absolute;inset:0;animation:c-in .28s ease-out}@keyframes c-in{from{opacity:0;transform:translateY(5px)}}
+.c-abs,.c-t,.c-c,.c-hr{position:absolute}.c-hr{left:17px;width:314px;height:1px;background:rgba(255,255,255,.3)}
+.c-c{left:12px;right:12px;text-align:center;line-height:20px}.c-c.n{font-size:11px;line-height:16px}.c-c b{font-weight:400;color:#00f080}.c-c.tip{font-size:10px;color:rgba(255,255,255,.75)}.g{color:#00f080}
+.c-c.ok{font-size:10px;color:#00f080}.c-c.ok i{display:inline-block;width:7px;height:7px;border-radius:9px;background:#00f080;margin-right:7px}
+.c-t.s{font-size:10px;line-height:16px;white-space:nowrap}.dim{color:rgba(255,255,255,.75)}
+.c-main{position:absolute;left:50%;transform:translateX(-50%);width:186px;height:41px;border:1px solid #fff;border-radius:10px;background:#000;color:#fff;font:18px 'Nico Moji';cursor:pointer;transition:border-color .2s,box-shadow .2s,transform .16s}
+.c-main:hover{border-color:#00d66e;box-shadow:0 0 20px rgba(0,214,110,.38)}.c-main:active{transform:translateX(-50%) scale(.975)}
+.c-bar{position:absolute;left:18px;top:528px;width:311px;height:9px;display:flex;gap:3px}.c-bar i{background:#111;border-radius:3px;transition:width .3s}.c-bar u{width:2px;border-radius:9px;background:#fff}.c-bar em{flex:1;border-radius:3px;background:rgba(253,253,255,.8)}
+.c-btns{position:absolute;left:13px;top:576px;width:321px;height:44px;display:flex;gap:9px}.b.cb{position:relative;flex:1;height:44px;border-radius:10px;gap:7px}
+.c-mid{position:absolute;left:98px;top:140px;width:150px;height:150px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;line-height:1.1}.c-mid small{font-size:10px;color:rgba(255,255,255,.75)}.c-mid small:empty{display:none}
+.c-scale{position:absolute;left:30px;top:164px;width:286px;height:12px;border-radius:6px}.c-tick{position:absolute;top:160px;width:2px;height:20px;background:#fff}
+.c-lab{position:absolute;transform:translateX(-50%);font-size:9px;line-height:12px;text-align:center;white-space:nowrap;color:rgba(255,255,255,.9)}
+.c-card{position:absolute;top:244px;width:149.5px;height:80px;border-radius:12px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.08);padding:40px 0 0 13px;font-size:28px;line-height:1;white-space:nowrap}.c-card small{position:absolute;left:14px;top:14px;font-size:10px;color:rgba(255,255,255,.8)}
+/* Figma coordinates start at the title bar (48px), which lives in content.js */
+#run-view{display:none;position:absolute;left:0;top:-48px;width:347px;height:635px}
+:focus-visible{outline:2px solid #00d66e;outline-offset:2px}
+.gl{position:absolute;box-shadow:inset 0 0 18px rgba(255,255,255,.07)}
+.gl::after,.eff-btn::after,.mode-btn::after{content:'';position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;
+ background:linear-gradient(135deg,rgba(255,255,255,.85),rgba(255,255,255,.16) 32%,rgba(255,255,255,.1) 62%,rgba(255,255,255,.6));
+ -webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+.t-bar{position:absolute;left:15px;top:54px;width:319px;height:50px;border-radius:20px;background:rgba(130,130,132,.54)}
+.t-pill{position:absolute;top:1px;height:48px;border-radius:19px;background:rgba(0,0,0,.75);transition:left .42s cubic-bezier(.34,1.3,.5,1),width .42s cubic-bezier(.34,1.3,.5,1)}
+.t-btn{position:absolute;top:0;height:50px;line-height:50px;border:0;background:none;color:#fff;font:18px/50px 'Nico Moji';cursor:pointer}
+.t-btn[data-tab=focus]{left:11px}.t-btn[data-tab=customize]{left:106px}.t-btn[data-tab=data]{left:247px}
+.lbl{position:absolute;white-space:nowrap;line-height:20px;font-size:18px}
+.b{position:absolute;border:0;cursor:pointer;font-family:'Nico Moji';font-size:13px;color:#fff;background:rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;gap:4px;transition:background .2s,transform .16s,box-shadow .2s}
+.b:hover{background:rgba(0,0,0,.72);box-shadow:inset 0 0 0 1px rgba(0,214,110,.75),0 0 18px rgba(0,214,110,.22)}.b:active{transform:scale(.975)}
+.timer-box{left:13px;top:152px;width:321px;height:105px;border-radius:20px;background:#000;display:grid;place-items:center;font-size:64px;line-height:1}
+.brief-box{left:15px;top:343px;width:319px;height:277px;border-radius:20px;background:rgba(0,0,0,.61);overflow:hidden}
+.smoke{position:absolute;inset:-30px;opacity:.8;background:radial-gradient(120px 90px at 82% 22%,#0a0a0a,transparent),radial-gradient(130px 120px at 12% 84%,#0a0a0a,transparent),radial-gradient(190px 130px at 32% 34%,#747474,transparent),radial-gradient(170px 120px at 78% 82%,#6a6a6a,transparent);animation:sm 14s ease-in-out infinite alternate}
+@keyframes sm{to{transform:translate(16px,-12px) scale(1.09)}}
+#brief-cvs{position:absolute;left:0;top:0;width:319px;height:205px}
+.brief-text{position:absolute;left:0;right:0;top:207px;text-align:center;font-size:13px;line-height:20px;text-shadow:0 2px 4px rgba(0,0,0,.6)}
+.status-good{color:#00f080}.status-mid{color:#ffcc00}.status-warn{color:#ff8a2b}.status-danger{color:#ff5a68}
+.mode-btn{position:absolute;left:13px;width:321px;height:67px;border:0;border-radius:20px;text-align:left;padding-left:15px;font:18px 'Nico Moji';color:#fff;cursor:pointer;background:rgba(0,0,0,.4);transition:background .2s,transform .16s}
+.mode-btn:hover{background:rgba(0,0,0,.65)}.mode-btn:active{transform:scale(.985)}
+.mode-btn.on{background:#000;box-shadow:inset 0 0 0 1px #fff}
+.mode-btn small{display:block;font-size:10px;margin-top:3px}.info{position:absolute;left:280px;width:36px;height:36px;border:0;border-radius:18px;background:none;color:#fff;display:grid;place-items:center;cursor:help;transition:background .2s,color .2s}
+.info:hover,.info:focus-visible{background:rgba(255,255,255,.14);color:#00f080}
+.hd{position:absolute;top:297px;font-size:18px;line-height:20px;white-space:nowrap}.hd small{display:block;font:11px/14px Helvetica,Arial,sans-serif;color:rgba(255,255,255,.85)}
+.rw-off{position:absolute;left:292px;top:299px;width:40px;height:24px;border:1px solid rgba(255,255,255,.45);border-radius:20px;background:rgba(0,0,0,.4);color:#fff;font:11px/22px Helvetica,Arial,sans-serif;cursor:pointer;transition:background .2s,color .2s}.rw-off:hover{border-color:#fff}.rw-off[aria-pressed=true]{background:#fff;color:#111;border-color:#fff}
+/* plain Helvetica on purpose: this text is for reading */
+.note{position:absolute;left:13px;width:321px;z-index:5;padding:13px 15px;border-radius:14px;background:#0d0d0d;border:1px solid rgba(255,255,255,.35);box-shadow:0 12px 30px rgba(0,0,0,.5);font:14px/1.5 Helvetica,Arial,sans-serif;color:#fff;opacity:0;visibility:hidden;transform:translateY(-4px);transition:opacity .16s,transform .16s,visibility .16s;pointer-events:none}
+.note strong{display:block;font-weight:700}
+.info:hover+.note,.info:focus-visible+.note{opacity:1;visibility:visible;transform:none}
+/* Effect tiles: black when off, colour when selected (.on) or hovered; colour spreads from the pointer */
+.eff-btn{position:absolute;width:154px;height:131px;border:0;border-radius:20px;overflow:hidden;background:#0a0a0a;color:#fff;font:18px 'Nico Moji';cursor:pointer;transition:transform .16s;--r:0px;--mx:50%;--my:50%;isolation:isolate}
+.eff-btn i{position:absolute;inset:0;overflow:hidden;border-radius:20px}
+.eff-btn .c{-webkit-mask:radial-gradient(circle var(--r) at var(--mx) var(--my),#000 45%,transparent)}
+.eff-btn{transition:--r .7s cubic-bezier(.22,1,.36,1),transform .16s}
+.eff-btn:hover,.eff-btn:focus-visible,.eff-btn.on{--r:330px}
+.eff-btn.cool{--r:0px!important}
+.eff-btn:active{transform:scale(.97)}
+.eff-btn b{position:relative;font-weight:400;text-shadow:0 4px 4px rgba(0,0,0,.47)}
+.eff-btn.on{box-shadow:0 0 0 1.5px #fff,0 0 16px rgba(255,255,255,.28)}
+.eff-btn s{position:absolute;filter:blur(13px)}
+#e-vignette s{left:-20px;right:-20px;height:60px;border-radius:50%;bottom:-16px;background:var(--k)}
+#e-vignette .c{background:#030817}#e-vignette:hover .c s{animation:vg 2.4s ease-in-out infinite}@keyframes vg{50%{transform:translateY(-34px) scaleY(1.7)}}
+#e-confetti s{width:128px;height:112px;border-radius:50%;left:13px;top:9px;background:var(--k)}
+#e-confetti s+s{width:60px;height:60px;left:-14px;top:-12px;background:var(--k2)}#e-confetti s+s+s{left:auto;right:-14px}#e-confetti s+s+s+s{top:auto;bottom:-14px;background:var(--k3)}#e-confetti s+s+s+s+s{right:auto;left:-14px}
+#e-confetti .c{background:#1b0610}#e-confetti:hover .c{animation:cn 2.6s ease-in-out infinite}@keyframes cn{50%{transform:scale(1.22) rotate(5deg)}}
+#e-ring s{left:12px;top:56px;width:130px;height:130px;border-radius:50%;border:26px solid var(--k);filter:blur(9px)}
+#e-ring .c{background:#02140b}#e-ring:hover .c s{animation:rn 2.2s cubic-bezier(.3,.6,.3,1) infinite}@keyframes rn{0%{transform:scale(.55);opacity:.2}45%{opacity:1}to{transform:scale(1.45);opacity:0}}
+#e-blur s{width:96px;height:96px;border-radius:50%;left:-6px;top:-6px;background:var(--k)}#e-blur s+s{left:auto;right:-10px;top:52px;background:var(--k2)}#e-blur s+s+s{left:46px;top:32px;width:66px;height:66px;right:auto;background:none;border:15px solid var(--k3);filter:blur(5px)}
+#e-blur .c{background:#0a0820}#e-blur:hover .c{animation:bl 2.8s ease-in-out infinite}@keyframes bl{50%{filter:blur(9px)}}
 
-    #cal-wrap { width:361px; display:block; }
-    #cal-wrap canvas { display:block; }
-
-    #run-view { display:none; width:361px; background:#e7e7e7; }
-
-    /* Tab bar */
-    .t-bar-wrap { padding:10px 21px 0; }
-    .t-bar { position:relative; width:319px; height:50px;
-      border:1px solid #000; border-radius:20px; overflow:hidden; }
-    .t-pill { position:absolute; top:0; height:50px; background:#000;
-      border-radius:20px; transition:left .25s ease, width .25s ease; pointer-events:none; }
-    .t-btn { position:absolute; z-index:2; height:50px; line-height:50px;
-      font-family:'Nico Moji',monospace; font-size:18px; cursor:pointer;
-      color:#000; white-space:nowrap; }
-    .t-btn.active { color:#fff; }
-    .t-btn[data-tab="focus"]     { left:11px; }
-    .t-btn[data-tab="customize"] { left:106px; }
-    .t-btn[data-tab="data"]      { left:246px; }
-
-    .c-wrap { padding:12px 21px 0; overflow:hidden; }
-    .lbl { display:block; font-family:'Nico Moji',monospace; font-size:20px;
-      color:#000; margin-bottom:8px; }
-
-    /* Focus */
-    .timer-box { width:319px; height:101px; border:1px solid #000;
-      border-radius:20px; display:flex; align-items:center; justify-content:center;
-      margin-bottom:13px; }
-    .timer-text { font-family:'Nico Moji',monospace; font-size:64px; color:#000;
-      letter-spacing:2px; line-height:1; }
-    #btn-restart-focus { display:flex; align-items:center; justify-content:center;
-      width:319px; height:32px; border:1px solid #000; border-radius:20px;
-      background:none; cursor:pointer; font-family:'Nico Moji',monospace;
-      font-size:16px; color:#000; margin-bottom:18px; }
-
-    /* Brief box — now a canvas + text */
-    .brief-box { width:319px; height:253px; border:1px solid #000;
-      border-radius:11px; background:#000; overflow:hidden;
-      display:flex; flex-direction:column; }
-    #brief-cvs { width:319px; height:188px; display:block; }
-    .brief-text { flex:1; font-family:'Nico Moji',monospace; font-size:18px;
-      color:#fff; text-align:center; line-height:1.5;
-      display:flex; flex-direction:column; align-items:center; justify-content:center; }
-    .status-good   { color:#00ffaa; }
-    .status-mid    { color:#ffcc00; }
-    .status-warn   { color:#ff7700; }
-    .status-danger { color:#ff3344; }
-
-    /* Customize */
-    .mode-btn { width:319px; height:71px; border-radius:20px; display:flex;
-      flex-direction:column; justify-content:center; align-items:flex-start;
-      padding:0 40px 0 20px; cursor:pointer; margin-bottom:8px; position:relative; }
-    .mode-btn.on  { background:#000; border:none; }
-    .mode-btn.off { background:none; border:1px solid #000; }
-    .mode-btn:last-of-type { margin-bottom:15px; }
-    .mode-title { font-family:'Nico Moji',monospace; font-size:20px; }
-    .mode-btn.on  .mode-title { color:#fff; }
-    .mode-btn.off .mode-title { color:#000; }
-    .mode-sub { font-family:'Nico Moji',monospace; font-size:13px; margin-top:4px; }
-    .mode-btn.on  .mode-sub { color:rgba(255,255,255,0.65); }
-    .mode-btn.off .mode-sub { color:rgba(0,0,0,0.55); }
-    .info-badge { position:absolute; right:20px; top:50%; transform:translateY(-50%); font-size:15px; }
-    .mode-btn.on  .info-badge { color:rgba(255,255,255,0.7); }
-    .mode-btn.off .info-badge { color:rgba(0,0,0,0.5); }
-    .eff-grid { display:grid; grid-template-columns:156px 159px; gap:8px;
-      width:319px; margin-top:10px; }
-    .eff-btn { height:123px; border-radius:11px; display:flex; align-items:center;
-      justify-content:center; cursor:pointer; font-family:'Nico Moji',monospace; font-size:20px; }
-    .eff-btn.on  { background:#000; color:#fff; border:none; }
-    .eff-btn.off { background:none; border:1px solid #000; color:#000; }
-
-    /* Data */
-    #cam-cvs { display:block; width:319px; height:189px; border-radius:20px;
-      background:#000; margin-bottom:10px; }
-    .data-lbl-row { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; }
-    .data-lbl-row .lbl { margin-bottom:0; }
-    .export-btn { display:flex; align-items:center; gap:4px; background:#fff;
-      border:none; border-radius:20px; padding:0 12px; height:32px; cursor:pointer;
-      font-family:'Nico Moji',monospace; font-size:11px; color:#000; }
-    .data-box { width:319px; height:160px; background:#000; border-radius:20px;
-      position:relative; overflow:hidden; }
-    #chart-cvs { width:100%; height:100%; display:block; }
-    .bottom-row { display:flex; gap:8px; width:319px; margin-top:10px; }
-    .btn-clear, .btn-restart { flex:1; height:46px; border:1px solid #000;
-      border-radius:10px; background:none; cursor:pointer; color:#000;
-      font-family:'Nico Moji',monospace; font-size:16px; }
+.box{position:absolute;background:#000;border-radius:20px;overflow:hidden}.box canvas{width:100%;height:100%;display:block}
+#chart-scroll-track{position:absolute;left:16px;top:519px;width:317px;height:15px;border-radius:20px;background:#000;cursor:ew-resize}
+#chart-scroll-thumb{position:absolute;top:2px;height:11px;border-radius:20px;background:rgba(130,130,130,.85);pointer-events:none}
+.hint{position:absolute;top:540px;height:20px;display:flex;align-items:center;gap:5px;font-size:10px;white-space:nowrap}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
   </style>
   <script src="p5.js"></script>
   <script src="ml5.min.js"></script>
+  <script src="blink-core.js"></script>
 </head>
 <body>
   <div id="cal-wrap"></div>
 
   <div id="run-view">
-    <div class="t-bar-wrap">
-      <div class="t-bar">
-        <div class="t-pill" id="t-pill"></div>
-        <div class="t-btn active" data-tab="focus">focus</div>
-        <div class="t-btn"        data-tab="customize">customize</div>
-        <div class="t-btn"        data-tab="data">data</div>
-      </div>
+    <div class="t-bar">
+      <div class="t-pill" id="t-pill"></div>
+      <button class="t-btn active" data-tab="focus">focus</button>
+      <button class="t-btn" data-tab="customize">customize</button>
+      <button class="t-btn" data-tab="data">data</button>
     </div>
 
-    <div id="tab-focus" class="c-wrap">
-      <div class="lbl">Focus Time</div>
-      <div class="timer-box"><span class="timer-text" id="timer-disp">00:00</span></div>
-      <button id="btn-restart-focus"
-        onclick="chrome.runtime.sendMessage({type:'RESTART_SESSION'})">Restart Focus</button>
-      <div class="lbl">Briefing</div>
-      <div class="brief-box">
-        <canvas id="brief-cvs"></canvas>
-        <div class="brief-text" id="brief-stats">
-          Blink Rate: 0% below normal<br>
-          <span class="status-good">Status: Good</span>
-        </div>
-      </div>
+    <div id="tab-focus">
+      <div class="lbl" style="left:13px;top:120px">focus Time</div>
+      <div class="timer-box gl"><span id="timer-disp">00:00</span></div>
+      <button class="b gl" id="btn-restart-focus" style="left:15px;top:268px;width:319px;height:32px;border-radius:20px;font-size:18px">Restart Focus</button>
+      <div class="lbl" style="left:13px;top:312px;font-size:20px">Briefing</div>
+      <div class="brief-box gl"><div class="smoke"></div><canvas id="brief-cvs"></canvas><div class="brief-text" id="brief-stats"></div></div>
     </div>
 
-    <div id="tab-customize" class="c-wrap" style="display:none">
-      <div class="lbl">Select Mode</div>
-      <div class="mode-btn on" id="m-acc" data-mode="accumulation">
-        <span class="mode-title">Accumulate</span>
-        <span class="mode-sub">Long-term tear-film debt intervention</span>
-        <span class="info-badge">①</span>
-      </div>
-      <div class="mode-btn off" id="m-inst" data-mode="instant">
-        <span class="mode-title">Instant</span>
-        <span class="mode-sub">Immediate feedback on timeout</span>
-        <span class="info-badge">①</span>
-      </div>
-      <div class="lbl">Blink Effect</div>
-      <div class="eff-grid">
-        <div class="eff-btn on"  id="e-vignette" data-eff="vignette">Fade</div>
-        <div class="eff-btn off" id="e-confetti" data-eff="confetti">Confetti</div>
-        <div class="eff-btn off" id="e-ring"     data-eff="ring">Ring</div>
-        <div class="eff-btn off" id="e-blur"     data-eff="blur">Blur</div>
-      </div>
+    <div id="tab-customize" style="display:none">
+      <div class="lbl" style="left:13px;top:120px">Select Mode</div>
+      <button class="mode-btn on" id="m-acc" data-mode="accumulation" style="top:152px">Accumulate<small>Science mode · real tear-film pace</small></button>
+      <button class="mode-btn off" id="m-inst" data-mode="instant" style="top:225px">Instant<small>Quick preview · see the cue in seconds</small></button>
+      <button class="info" style="top:164px" aria-label="About Accumulate" aria-describedby="tip-acc"><svg class="lucide lucide-info" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <circle cx="12" cy="12" r="10" /> <path d="M12 16v-4" /> <path d="M12 8h.01" /> </svg></button><div class="note" id="tip-acc" role="tooltip" style="top:214px"><strong>For everyday use.</strong> Eye strain builds slowly while your eyes stay open. The reminder usually appears after 6 to 10 minutes without a hard blink.</div>
+      <button class="info" style="top:237px" aria-label="About Instant" aria-describedby="tip-inst"><svg class="lucide lucide-info" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <circle cx="12" cy="12" r="10" /> <path d="M12 16v-4" /> <path d="M12 8h.01" /> </svg></button><div class="note" id="tip-inst" role="tooltip" style="top:287px"><strong>For previews and demos.</strong> Eye strain builds fast. The reminder appears after about 25 seconds without a hard blink.</div>
+      <div class="hd" style="left:13px">Reminder<small>When you forget to blink</small></div>
+      <div class="hd" style="left:178px">Reward<small id="reward-cap">After you respond</small></div><button class="rw-off" id="reward-off" aria-pressed="false" aria-label="Turn rewards off">Off</button>
+      <button class="eff-btn on" id="e-vignette" data-eff="vignette" style="left:13px;top:335px"><i class="g" style="--k:#fff"><s></s></i><i class="c" style="--k:#6fb2ff"><s></s></i><b>Fade</b></button>
+      <button class="eff-btn off" id="e-confetti" data-eff="confetti" title="Click again to turn off" style="left:178px;top:335px"><i class="g" style="--k:radial-gradient(#7a7a7a,#3a3a3a 55%,#161616 80%);--k2:#242424;--k3:#1c1c1c"><s></s><s></s><s></s><s></s><s></s></i><i class="c" style="--k:radial-gradient(#fff3c9,#ffab3d 42%,#f0560f 75%);--k2:#7d3cc4;--k3:#d8325f"><s></s><s></s><s></s><s></s><s></s></i><b>Confetti</b></button>
+      <button class="eff-btn off" id="e-ring" data-eff="ring" title="Click again to turn off" style="left:178px;top:480px"><i class="g" style="--k:#eee"><s></s></i><i class="c" style="--k:#19ff94"><s></s></i><b>Ring</b></button>
+      <button class="eff-btn off" id="e-blur" data-eff="blur" style="left:13px;top:480px"><i class="g" style="--k:#8e8e8e;--k2:#8e8e8e;--k3:#f0f0f0"><s></s><s></s><s></s></i><i class="c" style="--k:#6a5cff;--k2:#1fb6ff;--k3:#e9e2ff"><s></s><s></s><s></s></i><b>Blur</b></button>
     </div>
 
-    <div id="tab-data" class="c-wrap" style="display:none">
-      <div class="lbl">camara</div>
-      <canvas id="cam-cvs"></canvas>
-      <div class="data-lbl-row">
-        <div class="lbl">data</div>
-        <button class="export-btn" id="exp-btn">↓ Export</button>
-      </div>
-      <div class="data-box"><canvas id="chart-cvs"></canvas></div>
-      <div id="chart-scroll-track" style="width:319px;height:18px;background:#222;border-radius:9px;position:relative;cursor:ew-resize;margin:6px 0;user-select:none;overflow:hidden;">
-        <div id="chart-scroll-thumb" style="position:absolute;top:3px;height:12px;border-radius:6px;background:#555;pointer-events:none;"></div>
-      </div>
-      <div style="font-size:10px;color:#888;text-align:center;margin-bottom:4px;font-family:monospace;">← Drag for history &nbsp;|&nbsp; Double-click for live →</div>
-      <div class="bottom-row">
-        <button class="btn-clear"   id="btn-clear">Clear Data</button>
-        <button class="btn-restart" id="btn-restart">Restart Blinky</button>
-      </div>
+    <div id="tab-data" style="display:none">
+      <div class="lbl" style="left:15px;top:113px">Camera</div>
+      <div class="box" style="left:15px;top:141px;width:319px;height:169px"><canvas id="cam-cvs"></canvas></div>
+      <div class="lbl" style="left:15px;top:324px;font-size:20px">Data</div>
+      <button class="b gl" id="exp-btn" style="left:234px;top:320px;width:98px;height:28px;border-radius:20px"><svg class="lucide lucide-download" xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M12 15V3" /> <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /> <path d="m7 10 5 5 5-5" /> </svg>Export</button>
+      <div class="box" style="left:15px;top:355px;width:317px;height:155px"><canvas id="chart-cvs"></canvas></div>
+      <div id="chart-scroll-track"><div id="chart-scroll-thumb"></div></div>
+      <div class="hint" style="left:16px"><svg class="lucide lucide-arrow-left" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="m12 19-7-7 7-7" /> <path d="M19 12H5" /> </svg>Drag for history</div>
+      <div class="hint" style="right:14px">Double-click for live<svg class="lucide lucide-arrow-right" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" > <path d="M5 12h14" /> <path d="m12 5 7 7-7 7" /> </svg></div>
+      <button class="b gl" id="btn-clear" style="left:15px;top:566px;width:154px;height:44px;border-radius:10px">Clear Data</button>
+      <button class="b gl" id="btn-restart" style="left:178px;top:566px;width:154px;height:44px;border-radius:10px">Restart Blinky</button>
     </div>
   </div>
 
+  <script src="panel-ui.js"></script>
+  <script src="cal-ui.js"></script>
   <script src="panel.js"></script>
 </body>
 </html>

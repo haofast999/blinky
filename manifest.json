@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Blinky",
-  "version": "2.0",
-  "description": "Biometric Fatigue Intervention System",
+  "version": "2.8",
+  "description": "Gently nudges you to blink fully, without breaking your focus.",
   "permissions": [
     "storage",
     "tabs",
@@ -14,7 +14,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "Blinky Regulator",
+    "default_title": "Blinky",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png"
@@ -26,10 +26,11 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
+  "options_page": "test.html",
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["content.js"],
+      "js": ["glass.js", "effects.js", "content.js"],
       "run_at": "document_end"
     }
   ],
@@ -39,7 +40,7 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "panel.html", "panel.js",
+        "panel.html", "panel.js", "panel-ui.js", "cal-ui.js", "blink-core.js", "fonts/NicoMoji.woff2",
         "detector.html", "detector.js",
         "p5.js", "ml5.min.js",
         "icons/icon16.png", "icons/icon32.png",

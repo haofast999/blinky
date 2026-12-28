@@ -36,12 +36,14 @@ let closedEAR = 0.15;
 let squeezeEAR = 0.10;
 let selectedMode = "accumulation";
 let isCalibrated = false;
+let blinkCal = null, tracker = null;   // 2.2：个人校准与逐帧跟踪（定义见 blink-core.js）
+let faceSeq = 0, usedSeq = 0;           // 只处理新的摄像头画面，避免高刷屏把同一帧数多遍
 
 // ── 运行时状态 ──────────────────────────────────────────────────
 let video, faceMesh, faces = [];
 let earHistory = [], smoothedEAR = 0;
 let timeWithoutBlinking = 0;
-let isBlinking = false, blinkFrameCount = 0, currentBlinkTrough = 1.0;
+let isBlinking = false;
 let debtD = 0, totalBlinkCount = 0, squeezeLeft = 0;
 let modeStartTime = 0;
 let cameraStarted = false;
@@ -61,7 +63,7 @@ let pendingAlertTime = -1;     // 最近一次提醒出现的时刻，用于算"
 // ================================================================
 function preload() {
   ml5.setBackend("webgl");
-  faceMesh = ml5.faceMesh();
+  faceMesh = ml5.faceMesh({ maxFaces: 1, refineLandmarks: BlinkCore.P.REFINE_EYES });
 }
 
 function setup() {
@@ -70,22 +72,17 @@ function setup() {
 
   chrome.runtime.onMessage.addListener((msg) => {
     if (msg.type === "CALIBRATION_DONE") {
-      customThreshold  = msg.customThreshold;
-      avgBlinkInterval = msg.avgBlinkInterval;
-      alertThreshold   = msg.alertThreshold;
-      openEAR    = msg.openEAR;
-      closedEAR  = msg.closedEAR;
-      squeezeEAR = msg.squeezeEAR || (msg.closedEAR * 0.7);
-      if (squeezeEAR >= closedEAR) squeezeEAR = closedEAR * 0.7;
-      selectedMode = msg.selectedMode || "accumulation";
-      isCalibrated = true;
-      timeWithoutBlinking = 0; debtD = 0;
-      squeezeLeft = 0; totalBlinkCount = 0;
-      deepBlinkCount = 0; normalBlinkCount = 0;
-      lastEventLog = []; eventSendCursor = 0;
-      lastPulseTime = -999; pulseActive = false; pendingAlertTime = -1;
+      if (!msg.blinkCal) return;
+      useCalibration(msg);
+      resetSession();
       modeStartTime = millis();
       startDetectorCamera();
+    }
+
+    // Restart：计时、眼债、眨眼次数一起清零
+    else if (msg.type === "RESTART_SESSION") {
+      resetSession();
+      modeStartTime = millis();
     }
 
     else if (msg.type === "RESET_CALIBRATION") {
@@ -101,11 +98,6 @@ function setup() {
     }
 
     else if (msg.type === "GLOBAL_STATE_SYNC" && msg.state) {
-      // 同步 squeezeEAR（panel 校准后热传）
-      if (msg.state.squeezeEAR !== undefined && msg.state.squeezeEAR > 0) {
-        squeezeEAR = msg.state.squeezeEAR;
-        if (squeezeEAR >= closedEAR) squeezeEAR = closedEAR * 0.7;
-      }
       // 同步模式切换
       if (msg.state.selectedMode && msg.state.selectedMode !== selectedMode) {
         selectedMode = msg.state.selectedMode;
@@ -132,7 +124,7 @@ function setup() {
           earHistory = [];
           if (state.modeTime) modeStartTime = millis() - state.modeTime * 1000;
           if (video && faceMesh) {
-            faceMesh.detectStart(video, (r) => { faces = r || []; });
+            faceMesh.detectStart(video, gotFaces);
           }
           // 立即广播彩色
           chrome.runtime.sendMessage({
@@ -149,13 +141,36 @@ function setup() {
   });
 }
 
+function gotFaces(r) { faces = r || []; faceSeq++; }
+
+function useCalibration(d) {
+  blinkCal = d.blinkCal;
+  customThreshold  = blinkCal.threshold;
+  openEAR    = blinkCal.openEAR;
+  closedEAR  = blinkCal.closedEAR;
+  squeezeEAR = blinkCal.squeezeEAR;   // 个人用力眨的值；不再被默认的 0.10 覆盖
+  avgBlinkInterval = d.avgBlinkInterval;
+  alertThreshold   = d.alertThreshold;
+  selectedMode = d.selectedMode || "accumulation";
+  tracker = new BlinkCore.Tracker(blinkCal);
+  isCalibrated = true;
+}
+
+function resetSession() {
+  timeWithoutBlinking = 0; debtD = 0;
+  squeezeLeft = 0; totalBlinkCount = 0;
+  deepBlinkCount = 0; normalBlinkCount = 0;
+  lastEventLog = []; eventSendCursor = 0;
+  lastPulseTime = -999; pulseActive = false; pendingAlertTime = -1;
+}
+
 function startDetectorCamera() {
   if (cameraStarted) return;
   cameraStarted = true;
   video = createCapture(VIDEO);
   video.size(320, 240);
   video.hide();
-  faceMesh.detectStart(video, (r) => { faces = r || []; });
+  faceMesh.detectStart(video, gotFaces);
 }
 
 // ================================================================
@@ -177,58 +192,40 @@ function draw() {
   // ── EAR 检测 + 还款逻辑（故事B：仅深眨大幅还债）─────────────
   if (faces && faces.length > 0 && faces[0] && faces[0].keypoints) {
     const kp = faces[0].keypoints;
-    const lEAR = calculateEAR(kp[33],kp[160],kp[158],kp[133],kp[153],kp[144]);
-    const rEAR = calculateEAR(kp[362],kp[385],kp[387],kp[263],kp[373],kp[380]);
-    const avg  = (lEAR + rEAR) / 2;
 
-    earHistory.push(avg);
-    if (earHistory.length > 5) earHistory.shift();
-    smoothedEAR = earHistory.reduce((a, b) => a + b, 0) / earHistory.length;
+    // 只在有新画面时更新一次；眨眼的定义在 blink-core.js
+    let blink = null;
+    if (usedSeq !== faceSeq) {
+      usedSeq = faceSeq;
+      const e = BlinkCore.eyes(kp);
+      blink = tracker.feed(e.l, e.r, millis(), e.pose);
+      isBlinking = tracker.closed;
+      earHistory.push(tracker.moving && !isBlinking ? openEAR : tracker.ear);   // 头在晃时读数不可信，画面上的眼睛保持睁开
+      if (earHistory.length > 3) earHistory.shift();
+      smoothedEAR = earHistory.reduce((a, b) => a + b, 0) / earHistory.length;
+    }
 
-    // 迟滞双阈值去抖：闭眼判定用 customThreshold，睁眼判定用更高的回滞阈值，
-    // 中间缓冲区维持当前状态，避免 EAR 在单一阈值附近抖动把一次眨眼拆成多次。
-    const openThreshold = customThreshold + 0.04;  // 睁眼需回升超过此值才算睁开
-    const eyeClosed = isBlinking ? (avg < openThreshold) : (avg < customThreshold);
-
-    if (eyeClosed) {
-      // 眼睛关闭中
-      isBlinking = true;
-      blinkFrameCount++;
-      // ⚠️ trough 用原始瞬时 EAR(avg)而非平滑值：眨眼极快(100-300ms)，
-      //    5帧平滑会抹平用力眨的尖谷，导致深度被严重低估、深眨判不出。
-      currentBlinkTrough = Math.min(currentBlinkTrough, avg);
+    if (blink) {
+      totalBlinkCount++;
       timeWithoutBlinking = 0;
-
-    } else if (isBlinking) {
-      // 眼睛刚睁开 → 判断这次眨眼是深还是浅
-      if (blinkFrameCount >= 2) {  // 降到2帧：用力快眨可能仅持续2帧
-        totalBlinkCount++;
-        // 还款权重 rw：trough 越接近个人标定的 squeezeEAR，rw 越接近1（用力越深）
-        let rw = (closedEAR - currentBlinkTrough) /
-                 (closedEAR - squeezeEAR + 0.0001);
-        rw = constrain(rw, 0, 1);
-
-        const debtBefore = debtD;
-
-        if (rw > RW_DEEP_THRESHOLD) {
-          // 深眨（用力眨）→ 大幅还债（文献：完整/用力眨刺激睑板腺分泌脂质）
-          deepBlinkCount++;
-          debtD = Math.max(0, debtD - REPAY_PER_DEEP_BLINK);
-          if (squeezeLeft > 0) squeezeLeft--;
-          // 记录深眨还债事件（CSV）
-          logEvent("deep_blink", totalModeTimeNow(), rw, debtBefore, debtD);
-        } else {
-          // 普通/浅眨 → 仅象征性还款（文献：浅眨不补泪膜脂质层）
-          normalBlinkCount++;
-          debtD = Math.max(0, debtD - K_IN_NORMAL);
-          logEvent("normal_blink", totalModeTimeNow(), rw, debtBefore, debtD);
-        }
+      const rw = blink.rw, debtBefore = debtD;
+      if (rw > RW_DEEP_THRESHOLD) {
+        // 深眨（用力眨）→ 大幅还债
+        deepBlinkCount++;
+        debtD = Math.max(0, debtD - REPAY_PER_DEEP_BLINK);
+        if (squeezeLeft > 0) squeezeLeft--;
+        logEvent("deep_blink", totalModeTimeNow(), rw, debtBefore, debtD);
+      } else {
+        // 普通/浅眨 → 仅象征性还款
+        normalBlinkCount++;
+        debtD = Math.max(0, debtD - K_IN_NORMAL);
+        logEvent("normal_blink", totalModeTimeNow(), rw, debtBefore, debtD);
       }
       if (debtD < DEBT_ALERT_THRESHOLD) squeezeLeft = 0;
-      isBlinking = false;
-      blinkFrameCount = 0;
-      currentBlinkTrough = 1.0;
-
+    } else if (isBlinking) {
+      timeWithoutBlinking = 0;
+    } else if (tracker.moving) {
+      // 头在晃，看不准眼睛：计时和涨债先暂停，与人脸离开时一致，不误罚用户
     } else {
       // 睁眼中：负债随时间累积（涨速由模式决定）
       timeWithoutBlinking += safeDelta / 1000;
@@ -329,18 +326,10 @@ function logEvent(type, t, rw, debtBefore, debtAfter) {
 function tryLoadCalibration() {
   chrome.storage.local.get(
     ['isCalibrated','customThreshold','avgBlinkInterval','alertThreshold',
-     'openEAR','closedEAR','squeezeEAR','selectedMode'],
+     'openEAR','closedEAR','squeezeEAR','selectedMode','blinkCal'],
     (data) => {
-      if (data.isCalibrated) {
-        customThreshold  = data.customThreshold;
-        avgBlinkInterval = data.avgBlinkInterval;
-        alertThreshold   = data.alertThreshold;
-        openEAR    = data.openEAR;
-        closedEAR  = data.closedEAR;
-        squeezeEAR = data.squeezeEAR || (data.closedEAR * 0.7);
-        if (squeezeEAR >= closedEAR) squeezeEAR = closedEAR * 0.7;
-        selectedMode = data.selectedMode || "accumulation";
-        isCalibrated = true;
+      if (data.isCalibrated && data.blinkCal && data.blinkCal.v === BlinkCore.P.CAL_VERSION) {
+        useCalibration(data);
 
         chrome.runtime.sendMessage({ type: "REQUEST_GLOBAL_STATE" }, (state) => {
           if (state) {
@@ -359,11 +348,4 @@ function tryLoadCalibration() {
       }
     }
   );
-}
-
-function calculateEAR(p1,p2,p3,p4,p5,p6) {
-  const v1 = dist(p2.x,p2.y,p6.x,p6.y);
-  const v2 = dist(p3.x,p3.y,p5.x,p5.y);
-  const h  = dist(p1.x,p1.y,p4.x,p4.y);
-  return (v1+v2) / (2.0*h + 0.0001);
 }

@@ -5,20 +5,28 @@
 // ── Calibration state ──────────────────────────────────────────
 let video, faceMesh, faces = [];
 let appState = "intro";
-let squeezeEAR_Array = [], openEAR_Array = [], closedEAR_Array = [];
+let blinkCal = null, calTracker = null;      // 见 blink-core.js
+let openSamples = [], hardEvents = [], softEvents = [];
+let faceSeq = 0, usedSeq = 0, liveEye = 0;
 let squeezeEAR = 0, openEAR = 0, closedEAR = 0;
 let customThreshold = 0.25;
-let blinkTimestamps = [], eyeWasClosed = false, blinkCount = 0;
-let avgBlinkInterval = 6.0, alertThreshold = 15.0, blinkFlashTimer = 0;
+let blinkTimestamps = [], blinkCount = 0;
+let avgBlinkInterval = 6.0, alertThreshold = 15.0;
 let stateStartTime = 0;
 const DURATION_RECORD    = 3000;
+const COUNTDOWN_MS       = 3000;   // 先倒数再录，避免录进准备动作
+const LIGHT_CUES         = 5;      // 轻眨次数，跟着提示音
+const LIGHT_GAP          = 2300;
+const HARD_TARGET        = 3;      // 用力眨次数
+const HARD_TIMEOUT       = 20000;
 const DURATION_BLINKRATE = 30000;
 
 // ── Live data ──────────────────────────────────────────────────
 let liveEAR = 0.25, liveDebt = 0, liveTWB = 0, liveModeTime = 0;
 let liveSqueezeLeft = 0, liveBlinkCount = 0, liveSat = 100;
 let selectedMode  = "accumulation";
-let selectedStyle = "vignette";
+let selectedStyle = "vignette";      // 提醒
+let selectedReward = "confetti";     // 奖励，"none" = 关闭
 let maxDebtSeen   = 0;
 let userBlinkRateSamples = [];
 let lastSampleTime = 0, lastSampleBlinkCount = 0;
@@ -47,33 +55,24 @@ let isScrollDragging  = false;
 let scrollDragStartX  = 0;
 let scrollDragStartOffset = 0;
 
-// ── Calibration canvas colors ──────────────────────────────────
-const BG    = [231, 231, 231];
-const BLACK = [0, 0, 0];
-const WHITE = [255, 255, 255];
-const GREEN = [0, 200, 100];
-const RED   = [200, 30, 50];
-const BLUE  = [30, 120, 220];
-const GRAY  = [160, 160, 160];
-
 // ================================================================
 // p5.js  —  Calibration flow
 // ================================================================
 function preload() {
   ml5.setBackend("webgl");
-  faceMesh = ml5.faceMesh();
+  faceMesh = ml5.faceMesh({ maxFaces: 1, refineLandmarks: BlinkCore.P.REFINE_EYES });
 }
 
 function setup() {
-  const cnv = createCanvas(361, 560);
-  cnv.parent('cal-wrap');
-  textAlign(CENTER, CENTER);
+  noCanvas();   // 校准页改为 HTML（cal-ui.js），p5 只负责计时和摄像头
 
   chrome.storage.local.get(
     ['isCalibrated','customThreshold','avgBlinkInterval','alertThreshold',
-     'openEAR','closedEAR','squeezeEAR','selectedMode','calibProgress'],
+     'openEAR','closedEAR','squeezeEAR','selectedMode','calibProgress','blinkCal'],
     (data) => {
-      if (data.isCalibrated) {
+      const sameVersion = c => c && c.v === BlinkCore.P.CAL_VERSION;
+      if (data.isCalibrated && sameVersion(data.blinkCal)) {
+        blinkCal = data.blinkCal;
         customThreshold  = data.customThreshold;
         avgBlinkInterval = data.avgBlinkInterval;
         alertThreshold   = data.alertThreshold;
@@ -82,15 +81,17 @@ function setup() {
         squeezeEAR = data.squeezeEAR || 0.10;
         selectedMode = data.selectedMode || "accumulation";
         transitionToRunning();
-      } else if (data.calibProgress) {
+      } else if (data.calibProgress && sameVersion(data.calibProgress.blinkCal)) {
         const p = data.calibProgress;
+        blinkCal = p.blinkCal;
         squeezeEAR = p.squeezeEAR || 0;
         openEAR = p.openEAR || 0;
         closedEAR = p.closedEAR || 0;
         customThreshold  = p.customThreshold  || 0.25;
         avgBlinkInterval = p.avgBlinkInterval || 6.0;
         alertThreshold   = p.alertThreshold   || 15.0;
-        appState = p.step || "intro";
+        const old = { open_result:"light_ready", light_result:"hard_ready", hard_result:"blink_ready", blink_result:"calibrated" };
+        appState = old[p.step] || p.step || "intro";
         startPanelCamera();
       } else {
         startPanelCamera();
@@ -110,6 +111,7 @@ function setup() {
       liveSat = s.saturation || 100;
       if (s.selectedMode)      selectedMode  = s.selectedMode;
       if (s.interventionStyle) selectedStyle = s.interventionStyle;
+      if (s.rewardStyle) selectedReward = s.rewardStyle;
       // 故事B 新增字段
       if (s.deepBlinkCount   !== undefined) liveDeepBlinks   = s.deepBlinkCount;
       if (s.normalBlinkCount !== undefined) liveNormalBlinks = s.normalBlinkCount;
@@ -150,6 +152,7 @@ function setup() {
       userBlinkRateSamples = state.blinkRateSamples;
     }
     if (state.interventionStyle) selectedStyle = state.interventionStyle;
+    if (state.rewardStyle) selectedReward = state.rewardStyle;
     if (state.selectedMode)      selectedMode  = state.selectedMode;
   });
 }
@@ -159,182 +162,134 @@ function startPanelCamera() {
   video = createCapture(VIDEO);
   video.size(340, 260);
   video.hide();
-  faceMesh.detectStart(video, (r) => { faces = r || []; });
-}
-
-function calcEAR(p1,p2,p3,p4,p5,p6) {
-  return (dist(p2.x,p2.y,p6.x,p6.y) + dist(p3.x,p3.y,p5.x,p5.y)) /
-         (2*dist(p1.x,p1.y,p4.x,p4.y) + 0.0001);
+  faceMesh.detectStart(video, gotFaces);
 }
 
 function draw() {
   if (appState === "running") return;
-  background(...BG);
 
-  let ear = 0;
-  if (faces.length > 0 && faces[0]?.keypoints) {
-    const kp = faces[0].keypoints;
-    ear = (calcEAR(kp[33],kp[160],kp[158],kp[133],kp[153],kp[144]) +
-           calcEAR(kp[362],kp[385],kp[387],kp[263],kp[373],kp[380])) / 2;
+  // 每个新画面取一次两眼读数
+  let eye = null;
+  if (faces.length > 0 && faces[0]?.keypoints && usedSeq !== faceSeq) {
+    usedSeq = faceSeq;
+    eye = BlinkCore.eyes(faces[0].keypoints);
+    liveEye = (eye.l + eye.r) / 2;
   }
 
   switch (appState) {
-    case "intro":          drawIntro();           break;
-    case "open_ready":     drawReady("Step 1 · Eyes Open","Look at the screen naturally\nDon't open too wide","intro"); break;
-    case "open":           drawRecording("Recording: Eyes Open",ear,...GREEN,openEAR_Array); break;
-    case "open_result":    drawResult("Open Baseline",openEAR_Array,openEAR,"open_ready"); break;
-    case "squeeze_ready":  drawReady("Step 2 · Squeeze Shut","Squeeze your eyes tight\nHold for 3 seconds","open_result"); break;
-    case "squeeze":        drawRecording("Recording: Squeeze",ear,...RED,squeezeEAR_Array); break;
-    case "squeeze_result": drawResult("Squeeze Baseline",squeezeEAR_Array,squeezeEAR,"squeeze_ready"); break;
-    case "closed_ready":   drawReady("Step 3 · Gentle Close","Gently close your eyes\nHold for 3 seconds","squeeze_result"); break;
-    case "closed":         drawRecording("Recording: Closed",ear,...BLUE,closedEAR_Array); break;
-    case "closed_result":  drawResult("Closed Baseline",closedEAR_Array,closedEAR,"closed_ready"); break;
-    case "blink_ready":    drawReady("Step 4 · Blink Rate","Blink naturally for 30s\nNothing special needed","closed_result"); break;
-    case "blinkrate":      drawBlinkRate(ear); break;
-    case "blink_result":   drawBlinkResult(); break;
-    case "calibrated":     drawCalibrated(); break;
-  }
-
-  drawResetBtn();
-}
-
-function drawIntro() {
-  fill(200); noStroke(); circle(width/2, 120, 130);
-  noFill(); stroke(...BLACK); strokeWeight(2); circle(width/2, 120, 110);
-  fill(...BLACK); noStroke(); ellipse(width/2, 120, 50, 34);
-  fill(...BG); circle(width/2, 120, 22);
-  fill(...BLACK); circle(width/2+5, 116, 8);
-  noStroke();
-  fill(...BLACK); textSize(30); text("Blinky", width/2, 195);
-  fill(80); textSize(12); text("Biometric Eye Fatigue Intervention", width/2, 222);
-  drawBlkBtn("Start Calibration", width/2, 310, 230, 46);
-}
-
-function drawReady(title, sub, prev) {
-  drawBackBtn();
-  fill(...BLACK); textSize(19); text(title, width/2, 90);
-  fill(80); textSize(13); text(sub, width/2, 168);
-  drawBlkBtn("Start Recording", width/2, 290, 175, 46);
-}
-
-function drawRecording(title, ear, r, g, b, array) {
-  if (faces.length > 0 && ear > 0) array.push(ear);
-  fill(...BLACK); textSize(17); text(title, width/2, 40);
-  fill(r,g,b); textSize(52); text(ear.toFixed(3), width/2, 160);
-  const elapsed  = millis() - stateStartTime;
-  const progress = constrain(elapsed / DURATION_RECORD, 0, 1);
-  noFill(); stroke(200); strokeWeight(8); circle(width/2, 160, 130);
-  stroke(r,g,b); strokeCap(ROUND);
-  arc(width/2, 160, 130, 130, -HALF_PI, -HALF_PI + TWO_PI*progress);
-  noStroke();
-  if (!faces.length) { fill(...RED); textSize(13); text("⚠️ No face detected", width/2, 270); }
-  if (elapsed >= DURATION_RECORD) finishRecording();
-}
-
-function finishRecording() {
-  if (appState === "open") {
-    openEAR = calcAvg(openEAR_Array);
-    if (openEAR <= 0) openEAR = 0.30;
-    saveProgress("open_result"); appState = "open_result";
-  } else if (appState === "squeeze") {
-    squeezeEAR = squeezeEAR_Array.length > 0 ? Math.min(...squeezeEAR_Array) : 0.10;
-    if (squeezeEAR <= 0) squeezeEAR = 0.10;
-    saveProgress("squeeze_result"); appState = "squeeze_result";
-  } else if (appState === "closed") {
-    closedEAR = calcAvg(closedEAR_Array);
-    calcThreshold(); 
-    saveProgress("closed_result"); appState = "closed_result";
+    case "open":      stepOpen(eye);    break;
+    case "light":     stepLight(eye);   break;
+    case "hard":      stepHard(eye);    break;
+    case "blinkrate": stepNatural(eye); break;
+    default:          CalUI.show(appState, { issue, done: stepDone });
   }
 }
 
-function drawResult(title, array, val, retry) {
-  fill(...BLACK); textSize(20); text(title + " Done", width/2, 55);
-  fill(...GREEN.map(v=>v*0.7)); textSize(52); text(val.toFixed(3), width/2, 160);
-  fill(array.length ? 100 : 200); textSize(12);
-  text(array.length ? `Valid frames: ${array.length}` : "⚠️ Frames lost, using fallback", width/2, 225);
-  drawOutlineBtn("Redo", width/2-80, 320, 130, 42);
-  drawBlkBtn("Next", width/2+80, 320, 130, 42);
+// ── 每一步：采集在这里，画面在 cal-ui.js ──
+// 录得好就直接进下一步；只有信号有问题才停下来问用户
+let issue = null, stepDone = "", lastTick = 0;
+
+// 倒数中返回 true。stateStartTime 是真正开始录制的时刻
+function countingDown(title) {
+  const left = stateStartTime - millis();
+  if (left <= 0) return false;
+  const n = Math.ceil(left / 1000);
+  if (n !== lastTick) { lastTick = n; beep(520, 0.07); }
+  CalUI.show(appState, { title, sub: "Get ready", ring: 0, big: n, small: "starting", trace: [], within: 0 });
+  calTracker = null;
+  return true;
+}
+function beginStep(state) { lastTick = 0; issue = null; stepDone = ""; stateStartTime = millis() + COUNTDOWN_MS; appState = state; }
+function nextStep(state, done) { beep(880, 0.25); issue = null; stepDone = done; appState = state; saveProgress(state); }
+function askUser(kind) { beep(300, 0.3); issue = kind; appState = "issue"; }
+
+// 提示音：不看屏幕也知道录完了
+let audioCtx = null;
+function beep(freq, sec) {
+  try {
+    audioCtx = audioCtx || new AudioContext();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t = audioCtx.currentTime;
+    o.frequency.value = freq; g.gain.setValueAtTime(0.08, t); g.gain.exponentialRampToValueAtTime(0.0001, t + sec);
+    o.connect(g); g.connect(audioCtx.destination); o.start(t); o.stop(t + sec);
+  } catch (e) {}
 }
 
-function drawBlinkRate(ear) {
-  if (faces.length > 0) {
-    if (ear < customThreshold && !eyeWasClosed) {
-      blinkCount++; blinkTimestamps.push(millis());
-      eyeWasClosed = true; blinkFlashTimer = 200;
-    } else if (ear >= customThreshold) eyeWasClosed = false;
+let trace = [];
+function pushTrace(v) { trace.push({ t: millis(), v }); if (trace.length > 400) trace.shift(); }
+
+function stepOpen(eye) {
+  if (countingDown("Eyes open")) { openSamples = []; trace = []; return; }
+  if (eye) { openSamples.push(eye); pushTrace(liveEye / (BlinkCore.median(openSamples.slice(0, 20).map(e => (e.l + e.r) / 2)) || 1)); }
+  const elapsed = millis() - stateStartTime, p = elapsed / DURATION_RECORD;
+  CalUI.show("open", { title: "Eyes open", sub: "Look at the screen. Blinking is fine.", ring: p, big: Math.max(1, Math.ceil((DURATION_RECORD - elapsed) / 1000)), small: elapsed > DURATION_RECORD - 1000 ? "second left" : "seconds left", trace, face: faces.length > 0, within: p });
+  if (elapsed < DURATION_RECORD) return;
+  if (openSamples.length < 15) { askUser("noface_open"); return; }
+  blinkCal = BlinkCore.fromOpen(openSamples); openEAR = blinkCal.openEAR;
+  if (blinkCal.noise > 0.05) { saveProgress("light_ready"); askUser("shaky"); }
+  else nextStep("light_ready", "Eyes open captured");
+}
+
+// 轻眨：跟着提示音眨，程序才知道这个人“轻轻一眨”读数掉多少
+function stepLight(eye) {
+  if (countingDown("Blink lightly")) { trace = []; return; }
+  if (!calTracker) calTracker = new BlinkCore.LightCollector(blinkCal);
+  const elapsed = millis() - stateStartTime, n = calTracker.cues.length;
+  if (eye) { calTracker.feed(eye.l, eye.r, millis()); const b = calTracker.b[calTracker.b.length - 1]; pushTrace((b.a + b.b) / 2); }
+  if (n < LIGHT_CUES && elapsed >= 600 + n * LIGHT_GAP) { calTracker.cue(millis()); beep(700, 0.12); }
+  const k = calTracker.cues.length, now = k > 0 && millis() - calTracker.cues[k - 1] < 800, total = 600 + LIGHT_CUES * LIGHT_GAP;
+  CalUI.show("light", { title: "Blink lightly", sub: "Once at each beep. No force.", ring: k / LIGHT_CUES, big: now ? "Blink" : "Wait", on: now, small: "", count: [k, `of ${LIGHT_CUES} beeps`], trace, face: faces.length > 0, within: elapsed / total });
+  if (elapsed < total) return;
+  const m = calTracker.result();
+  if (!(m.light > 0)) { askUser("noface_light"); return; }
+  blinkCal = BlinkCore.addLight(blinkCal, m); applyCal(); squeezeEAR = 0;
+  if (m.light > Math.max(0.045, 1.6 * m.noiseDip)) nextStep("hard_ready", "Light blink captured");
+  else { saveProgress("hard_ready"); askUser("weak_light"); }
+}
+
+function stepHard(eye) {
+  if (countingDown("Blink hard")) { hardEvents = []; trace = []; return; }
+  if (!calTracker) calTracker = new BlinkCore.HardCollector(blinkCal);
+  if (eye) {
+    calTracker.feed(eye.l, eye.r, millis(), eye.pose); pushTrace(calTracker.level);
+    const got = calTracker.events;
+    if (got.length > hardEvents.length) beep(660 + got.length * 110, 0.12);
+    hardEvents = got;
   }
-  fill(...BLACK); textSize(17); text("Learning blink habit (30s)", width/2, 38);
-  fill(80); textSize(12); text("Just blink naturally", width/2, 64);
-  const elapsed = millis() - stateStartTime;
-  const progress = constrain(elapsed / DURATION_BLINKRATE, 0, 1);
-  noFill(); stroke(200); strokeWeight(8); circle(width/2, 190, 130);
-  stroke(180,140,0); strokeCap(ROUND);
-  arc(width/2, 190, 130, 130, -HALF_PI, -HALF_PI + TWO_PI*progress);
-  noStroke();
-  fill(150,100,0); textSize(38); text(ear.toFixed(3), width/2, 190);
-  fill(...BLACK); textSize(14); text(`Detected: ${blinkCount}`, width/2, 278);
-  
-  fill(110); textSize(11);
-  text(`Live EAR: ${ear.toFixed(3)}  |  Threshold: ${customThreshold.toFixed(3)}`, width/2, 345);
+  const elapsed = millis() - stateStartTime, k = Math.min(hardEvents.length, HARD_TARGET);
+  CalUI.show("hard", { title: "Blink hard", sub: elapsed > 8000 && !k ? "No drop yet. Move closer or add light." : "Close tight, then open wide.", warn: elapsed > 8000 && !k, ring: k / HARD_TARGET, big: `${k}/${HARD_TARGET}`, small: "", count: [k, k === 1 ? "hard blink" : "hard blinks"], trace, face: faces.length > 0, within: k / HARD_TARGET });
+  if (hardEvents.length < HARD_TARGET && elapsed < HARD_TIMEOUT) return;
+  if (hardEvents.length < 2) { askUser("weak_hard"); return; }
+  blinkCal = BlinkCore.addHard(blinkCal, hardEvents); applyCal();
+  nextStep("blink_ready", "Hard blink captured");
+}
 
-  if (blinkFlashTimer > 0) {
-    push(); fill(255,255,255,map(blinkFlashTimer,0,200,0,140)); rect(0,0,width,height); pop();
-    blinkFlashTimer -= deltaTime;
+// 把 blinkCal 同步到界面沿用的旧变量名
+function applyCal() {
+  openEAR = blinkCal.openEAR; closedEAR = blinkCal.closedEAR;
+  squeezeEAR = blinkCal.squeezeEAR; customThreshold = blinkCal.threshold;
+}
+
+let pausedMs = 0;
+function stepNatural(eye) {
+  if (countingDown("Measuring blink rate")) { pausedMs = 0; trace = []; blinkCount = 0; blinkTimestamps = []; softEvents = []; return; }
+  if (!calTracker) calTracker = new BlinkCore.Tracker(blinkCal);
+  if (eye) {
+    const ev = calTracker.feed(eye.l, eye.r, millis(), eye.pose);
+    pushTrace(calTracker.ear / openEAR);
+    if (ev && !calTracker.moving) { blinkCount++; blinkTimestamps.push(millis() - stateStartTime); softEvents.push(ev); }
   }
-  if (elapsed >= DURATION_BLINKRATE) { calcBlinkStats(); saveProgress("blink_result"); appState = "blink_result"; }
-}
-
-function drawBlinkResult() {
-  fill(...BLACK); textSize(20); text("✅ Calibration Done", width/2, 45);
-  if (avgBlinkInterval === -1) {
-    fill(...RED); textSize(15); text("❌ No blink detected", width/2, 150);
-    drawBlkBtn("Retry", width/2, 300, 175, 46);
-    return;
-  }
-  fill(100); textSize(13); text(`Blink count: ${blinkCount}`, width/2, 100);
-  fill(0,150,70); textSize(15); text(`Avg interval: ${avgBlinkInterval.toFixed(1)}s`, width/2, 140);
-  fill(160,100,0); textSize(15); text(`Alert time: ${alertThreshold.toFixed(1)}s`, width/2, 175);
-  drawOutlineBtn("Redo", width/2-80, 320, 130, 42);
-  drawBlkBtn("Next", width/2+80, 320, 130, 42);
-}
-
-function drawCalibrated() {
-  fill(...BLACK); textSize(22); text("🎉 Calibrated", width/2, 60);
-  fill(0,140,60); textSize(14); text(`Threshold: ${customThreshold.toFixed(3)}`, width/2, 115);
-  fill(200,30,50); textSize(14); text(`Min EAR: ${squeezeEAR.toFixed(3)}`, width/2, 145);
-  fill(100); textSize(13); text(`Blink base: ${avgBlinkInterval.toFixed(1)}s`, width/2, 174);
-  fill(140,90,0); textSize(13); text(`Alert time: ${alertThreshold.toFixed(1)}s`, width/2, 202);
-  drawBlkBtn("Launch Blinky", width/2, 300, 210, 48);
-}
-
-function drawBlkBtn(label, x, y, w, h) {
-  push(); rectMode(CENTER); fill(...BLACK); noStroke(); rect(x,y,w,h,22);
-  fill(...WHITE); textSize(15); text(label,x,y); pop();
-}
-function drawOutlineBtn(label, x, y, w, h) {
-  push(); rectMode(CENTER); noFill(); stroke(...BLACK); strokeWeight(1.5); rect(x,y,w,h,22);
-  fill(...BLACK); textSize(15); text(label,x,y); pop();
-}
-function drawBackBtn() {
-  push(); rectMode(CORNER); noFill(); stroke(...BLACK); strokeWeight(1.5); rect(12,8,72,26,6);
-  fill(...BLACK); textSize(11); textAlign(CENTER,CENTER); text("← Back", 48, 21); pop();
-}
-function drawResetBtn() {
-  push(); fill(180,180,180,200); noStroke(); circle(width-20,20,26);
-  fill(...BLACK); textSize(13); textAlign(CENTER,CENTER); text("↺",width-20,21); pop();
-}
-
-function calcAvg(arr) { return arr.length === 0 ? 0.0 : arr.reduce((a,b)=>a+b,0)/arr.length; }
-
-function calcThreshold() {
-  let validClosed = (closedEAR > 0.05 && closedEAR < openEAR * 0.85) ? closedEAR : openEAR * 0.45;
-  customThreshold = constrain(validClosed + (openEAR - validClosed) * 0.58, openEAR * 0.65, openEAR * 0.76);
-  if (squeezeEAR <= 0 || squeezeEAR >= validClosed) squeezeEAR = validClosed * 0.65;
-  squeezeEAR = Math.max(0.01, squeezeEAR);
+  // 头在动时看不准：计数和倒计时一起暂停（最多补 30 秒），平均间隔才不会被拉长
+  if (calTracker.moving && pausedMs < 30000) { const dt = Math.min(deltaTime, 200); pausedMs += dt; stateStartTime += dt; }
+  const elapsed = millis() - stateStartTime, p = elapsed / DURATION_BLINKRATE, slow = 1000 / calTracker.dt < 12;
+  CalUI.show("blinkrate", { title: "Measuring blink rate", sub: calTracker.moving ? "You moved. Counting is paused." : slow ? "Camera is slow. Close other tabs or apps." : "Blink however you normally do.", warn: calTracker.moving || slow,
+    ring: p, big: Math.max(0, Math.ceil((DURATION_BLINKRATE - elapsed) / 1000)), small: DURATION_BLINKRATE - elapsed <= 1000 ? "second left" : "seconds left", count: [blinkCount, blinkCount === 1 ? "blink detected" : "blinks detected"], trace, cut: blinkCal.cut, face: faces.length > 0, within: p });
+  if (elapsed < DURATION_BLINKRATE) return;
+  blinkCal = BlinkCore.addSoft(blinkCal, softEvents); applyCal(); calcBlinkStats();
+  if (avgBlinkInterval === -1) { avgBlinkInterval = 6; askUser("noblink"); } else nextStep("calibrated", "");
 }
 
 function calcBlinkStats() {
-  if (blinkCount === 0) { avgBlinkInterval = 5.5; alertThreshold = 8.0; return; }
+  if (blinkCount === 0) { avgBlinkInterval = -1; return; }   // 没测到就重测，不用默认值冒充基线
   if (blinkTimestamps.length < 2) { avgBlinkInterval = 5; alertThreshold = constrain(6,4,25); return; }
   const ints = []; for (let i=1;i<blinkTimestamps.length;i++) ints.push((blinkTimestamps[i]-blinkTimestamps[i-1])/1000);
   avgBlinkInterval = constrain(ints.reduce((a,b)=>a+b)/ints.length,2,20);
@@ -342,68 +297,51 @@ function calcBlinkStats() {
 }
 
 function saveProgress(step) {
-  chrome.storage.local.set({ calibProgress: { step, squeezeEAR, openEAR, closedEAR, customThreshold, avgBlinkInterval, alertThreshold } });
+  chrome.storage.local.set({ calibProgress: { step, blinkCal, squeezeEAR, openEAR, closedEAR, customThreshold, avgBlinkInterval, alertThreshold } });
 }
 
-function mousePressed() {
-  if (appState === "running") return;
-  if (dist(mouseX,mouseY,width-20,20) < 14) { doReset(); return; }
+// 校准页所有按钮的去向（按钮本身在 cal-ui.js）
+const STEP_OF = { open:"open_ready", light:"light_ready", hard:"hard_ready", blinkrate:"blink_ready" };
+const BACK_TO = { open_ready:"intro", light_ready:"open_ready", hard_ready:"light_ready", blink_ready:"hard_ready" };
+const RUN_OF  = { open_ready:"open", light_ready:"light", hard_ready:"hard", blink_ready:"blinkrate" };
+const ISSUE_RETRY = { noface_open:"open_ready", shaky:"open_ready", noface_light:"light_ready", weak_light:"light_ready", weak_hard:"hard_ready", noblink:"blink_ready" };
+const ISSUE_NEXT  = { shaky:"light_ready", weak_light:"hard_ready", weak_hard:"blink_ready" };
 
-  if (appState === "intro" && hitBtn(width/2,310,230,46)) appState = "open_ready";
-  else if (appState === "open_ready") {
-    if (hitBack()) appState = "intro";
-    if (hitBtn(width/2,290,175,46)) { openEAR_Array=[]; stateStartTime=millis(); appState="open"; }
+function calAction(a) {
+  if (appState === "running") return;
+  if (a === "startover") doReset();
+  else if (a === "begin") appState = "open_ready";
+  else if (a === "back")  { stepDone = ""; appState = BACK_TO[appState] || appState; }
+  else if (a === "start" && RUN_OF[appState]) {
+    if (appState === "hard_ready") { squeezeEAR = 0; hardEvents = []; }
+    beginStep(RUN_OF[appState]);
   }
-  else if (appState === "open_result") {
-    if (hitBtn(width/2-80,320,130,42)) appState = "open_ready";
-    if (hitBtn(width/2+80,320,130,42)) appState = "squeeze_ready";
+  else if (a === "cancel" && STEP_OF[appState]) { stepDone = ""; appState = STEP_OF[appState]; }
+  else if (a === "redo" && STEP_OF[appState]) beginStep(appState);
+  else if (a === "retry") appState = ISSUE_RETRY[issue];
+  else if (a === "continue" && ISSUE_NEXT[issue]) {
+    if (issue === "weak_hard") applyCal();          // 跳过用力眨：用轻眨推算
+    appState = ISSUE_NEXT[issue]; saveProgress(appState);
   }
-  else if (appState === "squeeze_ready") {
-    if (hitBack()) appState = "open_result";
-    if (hitBtn(width/2,290,175,46)) { squeezeEAR_Array=[]; stateStartTime=millis(); appState="squeeze"; }
-  }
-  else if (appState === "squeeze_result") {
-    if (hitBtn(width/2-80,320,130,42)) appState = "squeeze_ready";
-    if (hitBtn(width/2+80,320,130,42)) appState = "closed_ready";
-  }
-  else if (appState === "closed_ready") {
-    if (hitBack()) appState = "squeeze_result";
-    if (hitBtn(width/2,290,175,46)) { closedEAR_Array=[]; stateStartTime=millis(); appState="closed"; }
-  }
-  else if (appState === "closed_result") {
-    if (hitBtn(width/2-80,320,130,42)) appState = "closed_ready";
-    if (hitBtn(width/2+80,320,130,42)) appState = "blink_ready";
-  }
-  else if (appState === "blink_ready") {
-    if (hitBack()) appState = "closed_result";
-    if (hitBtn(width/2,290,175,46)) { blinkTimestamps=[]; blinkCount=0; eyeWasClosed=false; blinkFlashTimer=0; stateStartTime=millis(); appState="blinkrate"; }
-  }
-  else if (appState === "blink_result") {
-    if (hitBtn(width/2-80,320,130,42)) appState = "blink_ready";
-    if (hitBtn(width/2+80,320,130,42)) appState = "calibrated";
-  }
-  else if (appState === "calibrated" && hitBtn(width/2,300,210,48)) {
+  else if (a === "launch" && appState === "calibrated") {
     chrome.storage.local.set({
       isCalibrated:true, customThreshold, avgBlinkInterval,
-      alertThreshold, openEAR, closedEAR, squeezeEAR, selectedMode
+      alertThreshold, openEAR, closedEAR, squeezeEAR, selectedMode, blinkCal
     }, () => {
       chrome.storage.local.remove('calibProgress');
       if (video) { if (faceMesh?.detectStop) faceMesh.detectStop(); video.remove(); video=null; }
-      chrome.runtime.sendMessage({ type:"CALIBRATION_DONE", customThreshold, avgBlinkInterval, alertThreshold, openEAR, closedEAR, squeezeEAR, selectedMode });
+      chrome.runtime.sendMessage({ type:"CALIBRATION_DONE", customThreshold, avgBlinkInterval, alertThreshold, openEAR, closedEAR, squeezeEAR, selectedMode, blinkCal });
       transitionToRunning();
     });
   }
 }
 
-function hitBtn(x,y,w,h) { return mouseX>x-w/2 && mouseX<x+w/2 && mouseY>y-h/2 && mouseY<y+h/2; }
-function hitBack() { return mouseX>12 && mouseX<84 && mouseY>8 && mouseY<34; }
-
 function doReset() {
   chrome.storage.local.clear(() => {
     chrome.runtime.sendMessage({ type:"RESET_CALIBRATION" });
     squeezeEAR=0; openEAR=0; closedEAR=0;
-    squeezeEAR_Array=[]; openEAR_Array=[]; closedEAR_Array=[];
-    blinkTimestamps=[]; blinkCount=0;
+    blinkCal=null; calTracker=null; openSamples=[]; hardEvents=[]; softEvents=[];
+    blinkTimestamps=[]; blinkCount=0; issue=null; stepDone='';
     customThreshold=0.25; avgBlinkInterval=6; alertThreshold=15;
     userBlinkRateSamples=[]; rawBlinkLog=[]; lastRawBlinkCount=0;
     chartScrollOffset=0; isScrollLocked=true;
@@ -411,16 +349,12 @@ function doReset() {
     appState="intro"; startPanelCamera();
     document.getElementById('run-view').style.display = 'none';
     document.getElementById('cal-wrap').style.display = 'block'; 
-    const cnvEl = document.querySelector('#cal-wrap canvas');
-    if (cnvEl) cnvEl.style.display = 'block';
   });
 }
 
 function transitionToRunning() {
   appState = "running";
   document.getElementById('cal-wrap').style.display = 'none';
-  const cnvEl = document.querySelector('#cal-wrap canvas');
-  if (cnvEl) cnvEl.style.display = 'none';
   const runView = document.getElementById('run-view');
   runView.style.display = 'block';
   initTabUI();
@@ -430,13 +364,14 @@ function transitionToRunning() {
 }
 
 const TAB_DEFS = {
-  focus:     { left: 0,   width: 94  },
-  customize: { left: 94,  width: 142 },
-  data:      { left: 236, width: 83  }
+  focus:     { left: 1,   width: 93  },
+  customize: { left: 95,  width: 138 },
+  data:      { left: 233, width: 85  }
 };
 let activeTab = "focus";
 
 function initTabUI() {
+  if (runningButtonsReady) { setActiveTab("focus"); return; }
   const btns = document.querySelectorAll('.t-btn');
   btns.forEach(btn => { btn.addEventListener('click', () => { setActiveTab(btn.dataset.tab); }); });
   setActiveTab("focus");
@@ -444,6 +379,7 @@ function initTabUI() {
 
 function setActiveTab(tab) {
   activeTab = tab;
+  BlinkyUI.tabShown();
   const pill = document.getElementById('t-pill');
   pill.style.left  = TAB_DEFS[tab].left  + 'px';
   pill.style.width = TAB_DEFS[tab].width + 'px';
@@ -451,10 +387,17 @@ function setActiveTab(tab) {
   ['focus','customize','data'].forEach(t => { document.getElementById('tab-'+t).style.display = (t === tab) ? 'block' : 'none'; });
 }
 
+let runningButtonsReady = false;
 function initRunningButtons() {
+  if (runningButtonsReady) return;   // 重新校准后不重复绑定
+  runningButtonsReady = true;
+  // 2.0 的内联 onclick 会被扩展 CSP 拦截，改为在此绑定
+  document.getElementById('btn-restart-focus').addEventListener('click', () => chrome.runtime.sendMessage({ type:"RESTART_SESSION" }));
   document.getElementById('m-acc').addEventListener('click', () => selectMode('accumulation'));
   document.getElementById('m-inst').addEventListener('click', () => selectMode('instant'));
-  ['vignette','confetti','ring','blur'].forEach(eff => { document.getElementById('e-'+eff).addEventListener('click', () => selectEffect(eff)); });
+  ['vignette','blur'].forEach(eff => document.getElementById('e-'+eff).addEventListener('click', () => selectCue(eff)));
+  ['confetti','ring'].forEach(eff => document.getElementById('e-'+eff).addEventListener('click', () => selectReward(selectedReward === eff ? 'none' : eff)));
+  document.getElementById('reward-off').addEventListener('click', () => selectReward('none'));
   document.getElementById('exp-btn').addEventListener('click', exportData);
   document.getElementById('btn-clear').addEventListener('click', () => {
     chrome.storage.local.clear(() => {
@@ -463,8 +406,7 @@ function initRunningButtons() {
       timeSeriesLog=[]; lastTimeSeriesSec=-1; liveEventLog=[];
       liveDeepBlinks=0; liveNormalBlinks=0;
       chartScrollOffset=0; isScrollLocked=true;
-      const cnvEl = document.querySelector('#cal-wrap canvas');
-      if (cnvEl) { cnvEl.style.display='block'; }
+      document.getElementById('run-view').style.display = 'none';
       document.getElementById('cal-wrap').style.display = 'block';
       appState="intro"; startPanelCamera();
     });
@@ -515,10 +457,17 @@ function selectMode(mode) {
   chrome.runtime.sendMessage({ type:"STYLE_MODE_UPDATE", mode });
 }
 
-function selectEffect(eff) {
-  selectedStyle = eff;
-  ['vignette','confetti','ring','blur'].forEach(e => { document.getElementById('e-'+e).className = 'eff-btn ' + (e===eff ? 'on' : 'off'); });
-  chrome.runtime.sendMessage({ type:"STYLE_UPDATE", style: eff });
+// 提醒必须留一个；奖励可以关。选中时在网页上预览一次
+function selectCue(eff) {
+  selectedStyle = eff; BlinkyUI.syncCards();
+  chrome.runtime.sendMessage({ type:"STYLE_UPDATE", style: eff, preview: eff });
+}
+function selectReward(eff) {
+  // 刚关掉时鼠标还停在卡片上：先压住悬停的颜色，移开再恢复
+  if (eff === 'none' && selectedReward !== 'none') { const c = document.getElementById('e-' + selectedReward); c.classList.add('cool'); c.addEventListener('pointerleave', () => c.classList.remove('cool'), { once: true }); }
+  else if (eff !== 'none') document.getElementById('e-' + eff).classList.remove('cool');
+  selectedReward = eff; BlinkyUI.syncCards();
+  chrome.runtime.sendMessage({ type:"STYLE_UPDATE", reward: eff, preview: eff === 'none' ? undefined : eff });
 }
 
 function exportData() {
@@ -527,6 +476,7 @@ function exportData() {
 
   // ── Metadata（方便测试对账：模式/基线/导出时间）──
   csv += "Blinky Session Export (Story B: tear-film debt model)\n";
+  csv += "Algorithm,2.5 (not comparable with earlier versions)\n";
   csv += `Mode,${liveActiveMode}\n`;
   csv += `Baseline_Blink_Rate_Per_Min,${baselineRate}\n`;
   csv += `Session_Length_Sec,${liveModeTime.toFixed(1)}\n`;
@@ -575,6 +525,7 @@ function exportData() {
 }
 
 function updateRunningView() {
+  BlinkyUI.syncCards();
   const mm = Math.floor(liveModeTime/60), ss = Math.floor(liveModeTime%60);
   const timerEl = document.getElementById('timer-disp');
   if (timerEl) timerEl.textContent = String(mm).padStart(2,'0') + ':' + String(ss).padStart(2,'0');
@@ -590,9 +541,9 @@ function updateRunningView() {
   else                    { statusCls = 'status-danger'; statusTxt = 'Danger'; }
 
   const briefEl = document.getElementById('brief-stats');
-  if (briefEl) briefEl.innerHTML = `Blink Rate: ${pct}% below normal<br><span class="${statusCls}">Status: ${statusTxt}</span>`;
+  if (briefEl) briefEl.innerHTML = `Blink Rate: <span class="${statusCls}">${pct}%</span> below normal<br><span class="${statusCls}">Status: ${statusTxt}</span>`;
 
-  // cam-cvs 由 drawCamCanvas() 每帧绘制；brief-cvs 由 drawBriefCanvas() 绘制
+  // cam-cvs 由 panel-ui.js 每帧绘制；brief-cvs 同理
 
   if (liveBlinkCount > lastRawBlinkCount) {
     const wt = panelStartWallClock ? (Date.now() - panelStartWallClock)/1000 : 0;
@@ -667,7 +618,7 @@ function updateRunningView() {
 }
 
 // ════════════════════════════════════════════════════════════
-// 共享：弹簧物理 + 区间颜色
+// 共享：弹簧物理（绘制见 panel-ui.js）
 // ════════════════════════════════════════════════════════════
 function updateSpring() {
   springVel  = springVel * 0.65 + (liveEAR - springEAR) * 0.20;
@@ -676,322 +627,10 @@ function updateSpring() {
   twinklePhase += 0.08;
 }
 
-function earZone() {
-  // 返回 {eyeColor, glow} 由 EAR 区间决定（轻眨/重眨颜色不同）
-  const thr   = customThreshold || 0.25;
-  const sqEAR = squeezeEAR      || 0.05;
-  if (springEAR > thr)   return { c:'#00ffaa', g:'rgba(0,255,170,0.4)' };
-  if (springEAR > sqEAR) return { c:'#ffcc00', g:'rgba(255,204,0,0.4)' };
-  return { c:'#ff4040', g:'rgba(255,64,64,0.5)' };
-}
-
-function statusByDebt() {
-  // 由 debt 决定情绪状态
-  if (liveDebt < 30) return { key:'good',   iris:'#00ffaa', stars:true,  bloodshot:0   };
-  if (liveDebt < 60) return { key:'mid',    iris:'#ffcc00', stars:false, bloodshot:0.2 };
-  if (liveDebt < 80) return { key:'warn',   iris:'#ff7700', stars:false, bloodshot:0.55 };
-  return                    { key:'danger', iris:'#ff3344', stars:false, bloodshot:1.0 };
-}
-
-// ════════════════════════════════════════════════════════════
-// FOCUS 页简报画布：弹性眼睛 + 情绪状态 + 血丝 + 星星
-// ════════════════════════════════════════════════════════════
-function drawBriefCanvas() {
-  const el = document.getElementById('brief-cvs');
-  if (!el) return;
-  el.width  = el.offsetWidth  || 319;
-  el.height = el.offsetHeight || 188;
-  const ctx = el.getContext('2d');
-  const W = el.width, H = el.height;
-  ctx.clearRect(0, 0, W, H);
-
-  const st   = statusByDebt();
-  const zone = earZone();
-  const cx = W / 2, cy = H * 0.50;
-
-  const refO  = openEAR || 0.35;
-  const ratio = Math.min(1, Math.max(0, springEAR / (refO * 0.95)));
-
-  // ── 状态光环 ──
-  const haloR = 62;
-  ctx.save();
-  ctx.shadowColor = zone.g; ctx.shadowBlur = 28;
-  ctx.beginPath(); ctx.arc(cx, cy, haloR, 0, Math.PI*2);
-  ctx.strokeStyle = st.iris; ctx.lineWidth = 2; ctx.stroke();
-  ctx.restore();
-
-  // ── 良好状态：四角星闪烁 ──
-  if (st.stars) {
-    const starPos = [[-1,-0.75],[1,-0.75],[-1.15,0.35],[1.15,0.35],[0,-1.15]];
-    starPos.forEach((p, i) => {
-      const tw = 0.5 + 0.5 * Math.sin(twinklePhase + i * 1.3);
-      drawStar(ctx, cx + p[0]*haloR, cy + p[1]*haloR, 4 + tw*4, st.iris, tw);
-    });
-  }
-
-  // ── 眼睛 ──
-  const eW = 92, maxEH = 46;
-  const eH = Math.max(0, maxEH * ratio);
-
-  if (eH > 1.5) {
-    // 眼白
-    ctx.save();
-    ctx.shadowColor = zone.g; ctx.shadowBlur = 16;
-    ctx.beginPath(); ctx.ellipse(cx, cy, eW/2, eH/2, 0, 0, Math.PI*2);
-    ctx.fillStyle = (st.key==='danger') ? '#e8d5d0' : '#f4f4f4';
-    ctx.fill(); ctx.restore();
-
-    // 血丝（写实红线，从眼角向中心延伸）
-    if (st.bloodshot > 0) {
-      ctx.save();
-      ctx.strokeStyle = `rgba(220,30,30,${st.bloodshot})`;
-      ctx.lineWidth = 0.8;
-      const veins = Math.round(st.bloodshot * 6);
-      for (let i = 0; i < veins; i++) {
-        const side = i % 2 === 0 ? -1 : 1;
-        const sy = cy + (Math.random()-0.5) * eH * 0.5;
-        const ex = cx + side * eW * 0.18;
-        ctx.beginPath();
-        ctx.moveTo(cx + side*eW*0.48, sy);
-        ctx.lineTo(ex + (Math.random()-0.5)*8, cy + (Math.random()-0.5)*eH*0.4);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    // 虹膜（颜色由 debt 决定）
-    const ir = Math.min(eH*0.46, eW*0.20);
-    ctx.save();
-    ctx.shadowColor = zone.g; ctx.shadowBlur = 12;
-    ctx.beginPath(); ctx.arc(cx, cy, ir, 0, Math.PI*2);
-    ctx.fillStyle = st.iris; ctx.fill(); ctx.restore();
-    // 瞳孔
-    ctx.beginPath(); ctx.arc(cx, cy, ir*0.42, 0, Math.PI*2);
-    ctx.fillStyle = '#111'; ctx.fill();
-    // 高光
-    ctx.beginPath(); ctx.arc(cx-ir*0.3, cy-ir*0.3, ir*0.2, 0, Math.PI*2);
-    ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.fill();
-  }
-
-  // 眼睑遮罩（上下黑色，眨眼时合拢）
-  const close = (1 - ratio) * (maxEH/2 + 6);
-  ctx.fillStyle = '#000';
-  ctx.fillRect(cx - eW, cy - maxEH/2 - 30, eW*2, close + 30);
-  ctx.fillRect(cx - eW, cy + maxEH/2 - close, eW*2, maxEH + 30);
-
-  // ── 底部弹力条（轻眨/重眨可视化）──
-  const barW = 120, barH = 6;
-  const barX = cx - barW/2, barY = H - 18;
-  ctx.fillStyle = 'rgba(255,255,255,0.12)';
-  roundRect(ctx, barX, barY, barW, barH, 3); ctx.fill();
-  const fillW = barW * ratio;
-  ctx.fillStyle = zone.c;
-  roundRect(ctx, barX, barY, fillW, barH, 3); ctx.fill();
-  // 弹力小球
-  ctx.save();
-  ctx.shadowColor = zone.g; ctx.shadowBlur = 10;
-  ctx.beginPath(); ctx.arc(barX + fillW, barY + barH/2, 5, 0, Math.PI*2);
-  ctx.fillStyle = zone.c; ctx.fill(); ctx.restore();
-}
-
-function drawStar(ctx, x, y, r, color, alpha) {
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.fillStyle = color;
-  ctx.shadowColor = color; ctx.shadowBlur = 8;
-  ctx.beginPath();
-  for (let i = 0; i < 4; i++) {
-    const a = (Math.PI/2) * i - Math.PI/2;
-    ctx.lineTo(x + Math.cos(a)*r, y + Math.sin(a)*r);
-    ctx.lineTo(x + Math.cos(a + Math.PI/4)*r*0.36, y + Math.sin(a + Math.PI/4)*r*0.36);
-  }
-  ctx.closePath(); ctx.fill();
-  ctx.restore();
-}
-
-function roundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  if (ctx.roundRect) { ctx.roundRect(x, y, w, h, r); return; }
-  ctx.moveTo(x+r, y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r);
-  ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
-}
-
-// ════════════════════════════════════════════════════════════
-// DATA 页相机画布：弹性眼睛 + 弹力条 + 数据
-// ════════════════════════════════════════════════════════════
-function drawCamCanvas() {
-  const el = document.getElementById('cam-cvs');
-  if (!el) return;
-  el.width  = el.offsetWidth  || 319;
-  el.height = el.offsetHeight || 189;
-  const ctx = el.getContext('2d');
-  const W = el.width, H = el.height;
-  ctx.clearRect(0, 0, W, H);
-
-  const zone = earZone();
-  const refO = openEAR || 0.35;
-  const cx = W * 0.30, cy = H * 0.44;
-  const eW = W * 0.38, maxEH = eW * 0.42;
-  const ratio = Math.min(1, Math.max(0, springEAR / (refO * 0.95)));
-  const eH = Math.max(0, maxEH * ratio);
-
-  if (eH > 1.5) {
-    ctx.save(); ctx.shadowColor = zone.g; ctx.shadowBlur = 18;
-    ctx.beginPath(); ctx.ellipse(cx, cy, eW/2, eH/2, 0, 0, Math.PI*2);
-    ctx.fillStyle = '#f0f0f0'; ctx.fill(); ctx.restore();
-    const ir = Math.min(eH*0.44, eW*0.22);
-    ctx.save(); ctx.shadowColor = zone.g; ctx.shadowBlur = 12;
-    ctx.beginPath(); ctx.arc(cx, cy, ir, 0, Math.PI*2);
-    ctx.fillStyle = zone.c; ctx.fill(); ctx.restore();
-    ctx.beginPath(); ctx.arc(cx, cy, ir*0.44, 0, Math.PI*2);
-    ctx.fillStyle = '#000'; ctx.fill();
-    ctx.beginPath(); ctx.arc(cx-ir*0.25, cy-ir*0.28, ir*0.18, 0, Math.PI*2);
-    ctx.fillStyle = 'rgba(255,255,255,0.88)'; ctx.fill();
-  }
-  const closeGap = (1 - ratio) * (eH + 4);
-  ctx.fillStyle = '#000';
-  ctx.fillRect(cx-eW/2-6, 0, eW+12, cy-eH/2+closeGap*0.55);
-  ctx.fillRect(cx-eW/2-6, cy+eH/2-closeGap*0.55, eW+12, H);
-  ctx.fillStyle='rgba(255,255,255,0.35)'; ctx.font='10px monospace'; ctx.textAlign='center';
-  ctx.fillText('EAR '+liveEAR.toFixed(3), cx, H-8);
-
-  // 右侧弹力条
-  const bx=W*0.68, bw=14, bTop=H*0.06, bBot=H*0.74, bH=bBot-bTop;
-  const thr=customThreshold||0.25, sqEAR=squeezeEAR||0.05;
-  ctx.fillStyle='rgba(255,255,255,0.06)';
-  roundRect(ctx, bx-bw/2, bTop, bw, bH, 7); ctx.fill();
-  const thY=bBot-Math.min(1,thr/(refO*1.05))*bH;
-  const sqY=bBot-Math.min(1,sqEAR/(refO*1.05))*bH;
-  ctx.lineWidth=1; ctx.setLineDash([3,3]);
-  [[thY,'rgba(0,255,170,0.4)'],[sqY,'rgba(255,64,64,0.4)']].forEach(([y,c])=>{
-    ctx.strokeStyle=c; ctx.beginPath(); ctx.moveTo(bx-bw-4,y); ctx.lineTo(bx+bw+4,y); ctx.stroke();
-  });
-  ctx.setLineDash([]);
-  const fillH=Math.max(3,Math.min(bH,(springEAR/(refO*1.05))*bH));
-  const grad=ctx.createLinearGradient(0,bBot-fillH,0,bBot);
-  grad.addColorStop(0,zone.c); grad.addColorStop(1,zone.c+'22');
-  ctx.save(); ctx.shadowColor=zone.g; ctx.shadowBlur=8; ctx.fillStyle=grad;
-  roundRect(ctx, bx-bw/2, bBot-fillH, bw, fillH, 7); ctx.fill(); ctx.restore();
-  ctx.save(); ctx.shadowColor=zone.g; ctx.shadowBlur=18;
-  ctx.beginPath(); ctx.arc(bx, bBot-fillH, 6.5, 0, Math.PI*2);
-  ctx.fillStyle=zone.c; ctx.fill(); ctx.restore();
-
-  // 数据
-  const sx=bx+bw+10; let sy=bTop;
-  [['TWB',liveTWB.toFixed(1)+'s'],['D',liveDebt.toFixed(0)],
-   ['B',String(liveBlinkCount)],['Sat',liveSat.toFixed(0)+'%']
-  ].forEach(([k,v])=>{
-    ctx.font='9px monospace'; ctx.textAlign='left';
-    ctx.fillStyle='rgba(255,255,255,0.32)'; ctx.fillText(k,sx,sy+10);
-    ctx.fillStyle=zone.c; ctx.fillText(v,sx+24,sy+10);
-    sy+=16;
-  });
-}
-
 function startChartLoop() {
   if (chartAnimId) cancelAnimationFrame(chartAnimId);
-  const loop = () => { updateSpring(); drawBriefCanvas(); drawCamCanvas(); drawChart(); chartAnimId = requestAnimationFrame(loop); };
+  const loop = () => { updateSpring(); BlinkyUI.frame(); chartAnimId = requestAnimationFrame(loop); };
   chartAnimId = requestAnimationFrame(loop);
 }
 
-function drawChart() {
-  const el = document.getElementById('chart-cvs');
-  if (!el) return;
-  const box = el.parentElement;
-  el.width  = box.clientWidth  || 319; el.height = box.clientHeight || 170;
-  const ctx = el.getContext('2d');
-  const W = el.width, H = el.height, PAD = { l:28, r:10, t:30, b:16 };
-  const cW = W - PAD.l - PAD.r, cH = H - PAD.t - PAD.b;
-
-  ctx.clearRect(0,0,W,H);
-
-  let currentMins = liveModeTime / 60;
-  const viewSpan  = 5;
-  const latestR   = Math.max(viewSpan, currentMins + 0.3);
-  const anchorRight = isScrollLocked
-    ? latestR
-    : Math.max(viewSpan, latestR + chartScrollOffset);
-  const minM = anchorRight - viewSpan;
-  const maxM = anchorRight;
-
-  const tX = (t) => PAD.l + ((t - minM) / viewSpan) * cW;
-  const rY = (r) => PAD.t + (1 - r / 18) * cH;
-
-  ctx.save();
-  ctx.beginPath(); ctx.rect(PAD.l, 0, cW, H); ctx.clip();
-
-  ctx.beginPath(); ctx.strokeStyle='#00c864'; ctx.lineWidth=1.5;
-  for (let i = 0; i <= Math.ceil(Math.max(15, maxM) * 10); i++) {
-    const t = i * 0.1;
-    const r = 6 + 11 * Math.exp(-t / 8);
-    if (t >= minM - 1 && t <= maxM + 1) {
-        if (t < minM) ctx.moveTo(tX(t), rY(r));
-        else ctx.lineTo(tX(t), rY(r));
-    }
-  }
-  ctx.stroke();
-
-  if (userBlinkRateSamples.length > 0) {
-    let smoothedSamples = [];
-    for (let i = 0; i < userBlinkRateSamples.length; i++) {
-      let prev = i > 0 ? userBlinkRateSamples[i-1].rate : userBlinkRateSamples[i].rate;
-      let next = i < userBlinkRateSamples.length - 1 ? userBlinkRateSamples[i+1].rate : userBlinkRateSamples[i].rate;
-      let smoothedRate = (prev + userBlinkRateSamples[i].rate + next) / 3;
-      smoothedSamples.push({ t: userBlinkRateSamples[i].t, rate: smoothedRate });
-    }
-
-    ctx.beginPath(); ctx.strokeStyle='#3a8aff'; ctx.lineWidth=1.5;
-    smoothedSamples.forEach((p, i) => {
-      const x = tX(p.t); 
-      const y = rY(Math.max(0, Math.min(18, p.rate)));
-      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
-    });
-    
-    const lastP = smoothedSamples[smoothedSamples.length - 1];
-    if (currentMins > lastP.t && (currentMins - lastP.t) < 0.5) {
-      ctx.lineTo(tX(currentMins), rY(Math.max(0, Math.min(18, lastP.rate))));
-    }
-    ctx.stroke();
-  }
-  ctx.restore(); 
-
-  const dy = rY(7);
-  ctx.beginPath(); ctx.strokeStyle='#e03040'; ctx.lineWidth=1; ctx.setLineDash([3,3]);
-  ctx.moveTo(PAD.l,dy); ctx.lineTo(W-PAD.r,dy); ctx.stroke(); ctx.setLineDash([]);
-
-  const cx = tX(currentMins);
-  if (cx >= PAD.l && cx <= W - PAD.r) {
-    ctx.beginPath(); ctx.strokeStyle='#f0c000'; ctx.lineWidth=1.5;
-    ctx.moveTo(cx, PAD.t); ctx.lineTo(cx, PAD.t+cH); ctx.stroke();
-  }
-
-  ctx.fillStyle='rgba(255,255,255,0.5)'; ctx.font='9px monospace'; ctx.textAlign='center';
-  let firstTick = Math.ceil(minM / 5) * 5;
-  for (let m = firstTick; m <= maxM; m += 5) {
-    let x = tX(m);
-    if (x >= PAD.l && x <= W - PAD.r) {
-      ctx.fillText(m + 'm', x, H - 3);
-    }
-  }
-  
-  ctx.textAlign='right'; ctx.fillText('7/m', PAD.l-2, dy+3);
-  ctx.fillStyle='#00c864'; ctx.fillRect(PAD.l,8,12,3);
-  ctx.fillStyle='rgba(255,255,255,0.6)'; ctx.font='8px monospace'; ctx.textAlign='left'; ctx.fillText('baseline',PAD.l+15,11);
-  ctx.fillStyle='#3a8aff'; ctx.fillRect(PAD.l+70,8,12,3);
-  ctx.fillStyle='rgba(255,255,255,0.6)'; ctx.fillText('you (trend)',PAD.l+85,11);
-
-  const totalMins = Math.max(viewSpan, currentMins);
-  const trackEl   = document.getElementById('chart-scroll-track');
-  const thumbEl   = document.getElementById('chart-scroll-thumb');
-  if (trackEl && thumbEl) {
-    const trackW  = trackEl.clientWidth || 319;
-    const thumbW  = Math.max(24, (viewSpan / totalMins) * trackW);
-    const thumbL  = isScrollLocked
-      ? trackW - thumbW
-      : Math.max(0, Math.min(trackW - thumbW, (minM / totalMins) * trackW));
-    thumbEl.style.width = thumbW + 'px';
-    thumbEl.style.left  = thumbL + 'px';
-  }
-}
-
-function gotFaces(r) { faces = r || []; }
+function gotFaces(r) { faces = r || []; faceSeq++; }
