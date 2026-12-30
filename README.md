@@ -4,7 +4,7 @@ A Chrome extension that helps screen users reduce eye strain through real-time b
 
 When people focus on a screen, they blink less often and less completely. Blinky watches your blinks through the webcam, keeps track of an "Ocular Debt" score, and gently nudges you to take a deep blink before your eyes get tired.
 
-![Blinky open on a web page, showing the focus timer and the live eye](docs/focus.png)
+![The page blurs after staring too long, then clears with confetti after one hard blink. Demo mode, sped up.](docs/demo.gif)
 
 ## What's new in version 2
 
